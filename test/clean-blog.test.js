@@ -39,6 +39,9 @@ test('blog: a code block holding "===" is not a heading; a Setext heading may sp
   assert.equal(cleanPost('~~~text\nvalue\n===\n'), '# Post Title\n\n~~~text\nvalue\n===\n'); // code block left open
   assert.equal(cleanPost('A long\nheading\n===\n\nBody.\n'), 'A long\nheading\n===\n\nBody.\n');
   assert.equal(cleanPost('Just a paragraph\nof two lines.\n\n===\n'), '# Post Title\n\nJust a paragraph\nof two lines.\n\n===\n');
+  assert.equal(cleanPost('===\nText.\n'), '# Post Title\n\n===\nText.\n'); // an underline with nothing above it
+  // the underline ends the heading even when the first paragraph follows without a blank line
+  assert.equal(cleanPost('Spring Launch\n=============\nFirst paragraph.\n'), 'Spring Launch\n=============\nFirst paragraph.\n');
 });
 
 test('blog: a byte order mark does not keep the front matter in the twin', () => {
