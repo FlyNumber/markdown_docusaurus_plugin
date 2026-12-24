@@ -40,6 +40,13 @@ test('blog: a code block holding "===" is not a heading; a Setext heading may sp
   assert.equal(cleanPost('A long\nheading\n===\n\nBody.\n'), 'A long\nheading\n===\n\nBody.\n');
   assert.equal(cleanPost('Just a paragraph\nof two lines.\n\n===\n'), '# Post Title\n\nJust a paragraph\nof two lines.\n\n===\n');
   assert.equal(cleanPost('===\nText.\n'), '# Post Title\n\n===\nText.\n'); // an underline with nothing above it
+  // a code block right under the opening line ends that paragraph: "===" inside it is code
+  assert.equal(
+    cleanPost('Example output:\n~~~text\n===\nDone\n~~~\n'),
+    '# Post Title\n\nExample output:\n~~~text\n===\nDone\n~~~\n'
+  );
+  // while a heading that is followed by a code block is still the post's own H1
+  assert.equal(cleanPost('Own Title\n===\n```\ncode\n```\n'), 'Own Title\n===\n```\ncode\n```\n');
   // the underline ends the heading even when the first paragraph follows without a blank line
   assert.equal(cleanPost('Spring Launch\n=============\nFirst paragraph.\n'), 'Spring Launch\n=============\nFirst paragraph.\n');
 });
