@@ -12,7 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Dropdown on blog post pages.** `Root` injects it into the post header, found by structure (`article > header` holding an `<h1>`, with the post body in `#__blog-post-container` beside it) instead of the `<html>` page class, which lags behind the article swap on client-side navigation. Blog list, tag, author and archive pages and standalone markdown pages are not matched.
 - **Blog cleaning rules**: the post's title as Docusaurus parsed it becomes the `# H1` (unless the post opens with its own heading); a `<!-- truncate -->` or `{/* truncate */}` line is removed; `:::type Title` and `:::type[Title]` admonitions, nested ones included, become a bold label and a blockquote; `<TwitterTweetEmbed tweetId="…" />` becomes a link to the tweet; `<img src={require('…').default} alt="…" />` becomes a markdown image; `<div align="center">` / `<p align="center">` wrappers are dropped around their content and a caption line `<em>text</em>` becomes `*text*`; `youtube-nocookie.com` embeds become video links.
 - **Blog images.** `![alt](./images/a.png)`, `![alt](images/a.png)` and the `img/` forms are rewritten to absolute URLs, and the `images/` and `img/` folders next to a post are copied once to the matching place under the blog's URL (`blog/images/` → `/blog/images/`), not once per route. The copy never replaces a file already in the build and leaves out `.md`/`.mdx` files.
-- **Both trailing-slash forms for a post.** Each post is written as `<post>.md` and `<post>/index.md`, so the dropdown and the assistant links work whichever form the page was opened in (the failure described in #13). Only the form that matches the site's routes is advertised in the alternate link and `llms.txt`. The second copy is never written over an existing file or outside the build directory.
+- **Both trailing-slash forms for a post.** Each post is written as `<post>.md` and `<post>/index.md`, so the dropdown and the assistant links work whichever form the page was opened in (the failure described in #13). Only the form that matches the site's routes is advertised in the alternate link and `llms.txt`. The second copy is written after every page's own twin, never over an existing file or outside the build directory, and is left out when two posts would claim the same path.
 - **`llms.txt` sections.** Blog posts are listed under `## Blog`, after `## Docs`. A blog-only site has no empty `## Docs` section.
 - New `blog` option (default `true`). `blog: false` leaves the blog out completely: no twins, no dropdown, no `llms.txt` entries.
 
@@ -22,9 +22,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Unchanged
 - Docs-only sites need no option and get the same files as 2.4.0, byte for byte: every blog rule runs only for routes owned by the blog plugin, and the theme is told to look for blog posts only when the site has a blog plugin (the plugin's global data is unchanged otherwise). Docs pages still get one twin per route, so #13 stays open for docs.
-
-### Fixed
-- A regular file named `img` next to a doc no longer stops the build while image folders are copied; only directories are copied.
 
 ## [2.4.0] - 2026-10-27
 

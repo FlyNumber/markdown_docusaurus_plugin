@@ -286,6 +286,7 @@ Check with `curl -I https://yourdomain.com/docs/intro.md` after deploying; purge
 - **Docs pages and blog posts.** The dropdown is injected into the docs article header and into the header of a blog post page. Category and index pages, blog lists, tag and archive pages have no markdown source, so they get no dropdown. Standalone pages (`src/pages/*.md`) get a twin but no dropdown.
 - **Blog post pages are recognised by their markup**: an `<h1>` in `article > header`, with the post body in `#__blog-post-container` beside it, which is what the classic theme renders. A swizzled blog post layout that changes this structure needs the same structure for the dropdown to appear; the twins are written either way.
 - **Blog images outside `images/` and `img/`** (for example a file sitting next to `index.md`) keep their relative path in the twin and are not copied.
+- **A blog image never replaces a file the site already serves.** If a blog at the site root has `blog/img/logo.png` and the site has `static/img/logo.png`, the static file stays and the twin's link shows it.
 - **One instance.** The plugin reads its own global data by the default plugin id; a second instance with a custom `id` is rejected at config time.
 - **Markdown cleaning is regex-based.** Fenced code blocks are protected, but deeply nested same-name components are a known limitation.
 

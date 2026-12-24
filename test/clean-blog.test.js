@@ -34,6 +34,13 @@ test('blog: an indented "#" heading and a Setext heading count as the post\'s ow
   assert.equal(cleanPost('---\ntitle: Post Title\n---\nIntro\n---\n'), '# Post Title\n\nIntro\n---\n');
 });
 
+test('blog: a code block holding "===" is not a heading; a Setext heading may span lines', () => {
+  assert.equal(cleanPost('~~~text\n===\n~~~\n'), '# Post Title\n\n~~~text\n===\n~~~\n');
+  assert.equal(cleanPost('~~~text\nvalue\n===\n'), '# Post Title\n\n~~~text\nvalue\n===\n'); // code block left open
+  assert.equal(cleanPost('A long\nheading\n===\n\nBody.\n'), 'A long\nheading\n===\n\nBody.\n');
+  assert.equal(cleanPost('Just a paragraph\nof two lines.\n\n===\n'), '# Post Title\n\nJust a paragraph\nof two lines.\n\n===\n');
+});
+
 test('blog: a byte order mark does not keep the front matter in the twin', () => {
   assert.equal(cleanPost('\ufeff---\ntitle: Post Title\n---\n\nBody.\n'), '# Post Title\n\nBody.\n');
 });
@@ -90,6 +97,12 @@ test('convertJsxImages: a space in the file name is encoded so the markdown imag
   );
 });
 
+test('blog: an image in the exact <p align="center"><img …/></p> shape gets the blog conversion; docs keep theirs', () => {
+  const input = `<p align="center">\n  <img src={require('./images/a b.png').default} alt="A" width="500" />\n</p>\n`;
+  assert.equal(cleanPost(input, { ...BLOG, title: '' }), '![A](/blog/images/a%20b.png)\n');
+  assert.equal(cleanMarkdownForDisplay(input, '/docs/'), '![A](./images/a b.png)\n');
+});
+
 test('convertJsxImages: @site/static resolves under the site baseUrl; plain <img src> is left alone', () => {
   assert.equal(
     convertJsxImages(`<img src={require('@site/static/img/e.png').default} alt="E" />`, '/blog/'),
@@ -102,10 +115,10 @@ test('convertJsxImages: @site/static resolves under the site baseUrl; plain <img
 // --- tweet embeds ---
 
 test('convertTweetEmbeds: self-closing, expression and paired forms become a link', () => {
-  const link = '[Twitter Post](https://twitter.com/i/status/1608817734875500550)';
-  assert.equal(convertTweetEmbeds('<TwitterTweetEmbed tweetId="1608817734875500550" />'), link);
-  assert.equal(convertTweetEmbeds(`<TwitterTweetEmbed options={{width: 400}} tweetId={'1608817734875500550'}/>`), link);
-  assert.equal(convertTweetEmbeds('<TwitterTweetEmbed tweetId="1608817734875500550"></TwitterTweetEmbed>'), link);
+  const link = '[Twitter Post](https://twitter.com/i/status/1234567890123456789)';
+  assert.equal(convertTweetEmbeds('<TwitterTweetEmbed tweetId="1234567890123456789" />'), link);
+  assert.equal(convertTweetEmbeds(`<TwitterTweetEmbed options={{width: 400}} tweetId={'1234567890123456789'}/>`), link);
+  assert.equal(convertTweetEmbeds('<TwitterTweetEmbed tweetId="1234567890123456789"></TwitterTweetEmbed>'), link);
 });
 
 test('blog: a tweet embed survives the component scrubber and its import is removed', () => {
@@ -152,6 +165,13 @@ test('unwrapCenteredBlocks: only the shared indentation is removed, so a nested 
     unwrapCenteredBlocks('<div align="center">\n\n  - Parent\n    - Child\n\n</div>'),
     '- Parent\n  - Child'
   );
+});
+
+test('unwrapCenteredBlocks: a long run of spaces inside a wrapper is handled in linear time', () => {
+  const started = Date.now();
+  const out = unwrapCenteredBlocks('<div align="center">A' + ' '.repeat(200000) + 'B   \n</div>');
+  assert.ok(Date.now() - started < 200, `took ${Date.now() - started} ms`);
+  assert.ok(out.startsWith('A ') && out.endsWith(' B'));
 });
 
 test('unwrapCenteredBlocks: other divs and paragraphs are not touched', () => {
@@ -238,6 +258,13 @@ test('blog: nested and indented admonitions keep a code block quoted on every li
   assert.equal(out, '**Tip**\n>   **Note**\n>   >   ~~~js\n>   >   x\n>   >   ~~~\n');
 });
 
+test('convertAdmonitions: a closing line longer than the opening one closes the block too', () => {
+  assert.equal(
+    convertAdmonitions(':::note\nA\n::::\n\nB\n\n:::tip\nC\n:::'),
+    '**Note**\n> A\n\nB\n\n**Tip**\n> C'
+  );
+});
+
 test('convertAdmonitions: an opener with no closing line is left as written', () => {
   const input = ':::note\nNever closed.\n';
   assert.equal(convertAdmonitions(input), input);
@@ -267,6 +294,7 @@ test('rewriteBlogImagePaths: ./images/, images/ and img/ become absolute under t
   );
   assert.equal(rewriteBlogImagePaths('![Step [1]](./img/step.png)', '/blog/'), '![Step [1]](/blog/img/step.png)');
   assert.equal(convertEmphasisTags('<em>![Step [1]](./img/step.png)</em>'), '![Step [1]](./img/step.png)');
+  assert.equal(rewriteBlogImagePaths('![Press \\[ to begin](./img/key.png)', '/blog/'), '![Press \\[ to begin](/blog/img/key.png)');
   const untouched = '![D](https://ex.test/images/d.png) ![E](/static/e.png) ![F](./other/f.png)';
   assert.equal(rewriteBlogImagePaths(untouched, '/blog/'), untouched);
 });
@@ -302,7 +330,7 @@ const POST = [
   "import { TwitterTweetEmbed } from 'react-twitter-embed';",
   '',
   '<div align="center">',
-  '  <TwitterTweetEmbed tweetId="1800587809029530028" />',
+  '  <TwitterTweetEmbed tweetId="1234567890123456780" />',
   '</div>',
   '',
   ':::info[Update, May 2026]',
@@ -335,7 +363,7 @@ test('blog: a whole post comes out as plain markdown', () => {
     '',
     'Watch the video: [Demo video](https://www.youtube.com/watch?v=abc123XYZ_-)',
     '',
-    '[Twitter Post](https://twitter.com/i/status/1800587809029530028)',
+    '[Twitter Post](https://twitter.com/i/status/1234567890123456780)',
     '',
     '**Info: Update, May 2026**',
     '> Now faster.',
