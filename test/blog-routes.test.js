@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('path');
-const { isBlogRoute, joinUrlPath, getBlogPostAssets } = require('../lib/blog-routes');
+const { isBlogRoute, isInside, joinUrlPath, getBlogPostTitle, getBlogPostAssets } = require('../lib/blog-routes');
 
 const SITE = path.join(path.sep, 'site');
 const blogRoute = (sourceFilePath, id = 'default') => ({
@@ -104,4 +104,30 @@ test('getBlogPostAssets: a source outside every known blog folder falls back to 
     siteDir: SITE, baseUrl: '/',
   });
   assert.equal(assets.assetBase, '/blog/');
+});
+
+test('getBlogPostTitle: the parsed title of the post with this permalink, from the owning instance', () => {
+  const plugins = [
+    { ...blogPlugin({}), content: { blogPosts: [{ metadata: { permalink: '/blog/a', title: ' Parsed A ' } }] } },
+    { ...blogPlugin({ id: 'news' }), content: { blogPosts: [{ metadata: { permalink: '/blog/a', title: 'News A' } }] } },
+  ];
+  assert.equal(getBlogPostTitle({ route: { ...blogRoute('blog/a.md'), path: '/blog/a' }, plugins }), 'Parsed A');
+  assert.equal(getBlogPostTitle({ route: { ...blogRoute('news/a.md', 'news'), path: '/blog/a' }, plugins }), 'News A');
+  assert.equal(getBlogPostTitle({ route: { ...blogRoute('blog/b.md'), path: '/blog/b' }, plugins }), '');
+});
+
+test('getBlogPostTitle: no plugin list, no content or a non-string title gives an empty string', () => {
+  const route = { ...blogRoute('blog/a.md'), path: '/blog/a' };
+  assert.equal(getBlogPostTitle({ route, plugins: undefined }), '');
+  assert.equal(getBlogPostTitle({ route, plugins: [blogPlugin({})] }), '');
+  assert.equal(getBlogPostTitle({ route, plugins: [{ ...blogPlugin({}), content: { blogPosts: [{ metadata: { permalink: '/blog/a', title: 42 } }] } }] }), '');
+});
+
+test('isInside: the directory itself and anything below it, nothing beside or above it', () => {
+  const dir = path.join(path.sep, 'out', 'build');
+  assert.equal(isInside(dir, dir), true);
+  assert.equal(isInside(dir, path.join(dir, 'blog', 'a.md')), true);
+  assert.equal(isInside(dir, path.join(dir, '..', 'index.md')), false);
+  assert.equal(isInside(dir, path.join(path.sep, 'out', 'build-other', 'a.md')), false);
+  assert.equal(isInside(dir, path.join(dir, '..build', 'a.md')), true);
 });

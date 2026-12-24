@@ -19,7 +19,8 @@ export default function Root({ children }) {
   const { hash, pathname } = useLocation();
   // validateOptions guarantees the default instance exists; the fallback keeps a
   // site rendering (with default docsPath) rather than crashing if it ever does not.
-  const { docsPath = '/docs/', blog = true, aiProviders, aiPrompt } =
+  // `blog` is published only when the site has a blog plugin and the option is on.
+  const { docsPath = '/docs/', blog = false, aiProviders, aiPrompt } =
     usePluginData('markdown-source-plugin') || {};
   const dropdownRootRef = useRef(null);
   const containerRef = useRef(null);
@@ -103,6 +104,10 @@ export default function Root({ children }) {
     // this effect runs. The observer catches the real content swap and
     // re-injects if the dropdown was lost with the stale DOM.
     const observer = new MutationObserver(() => {
+      // The article we injected into has been swapped out (navigation from a
+      // post to a page with no dropdown): release its root now instead of
+      // keeping it on detached DOM until the next navigation.
+      if (containerRef.current && !containerRef.current.isConnected) cleanup();
       const header = findHeader();
       if (header && !header.querySelector('.markdown-actions-container')) {
         injectDropdown();

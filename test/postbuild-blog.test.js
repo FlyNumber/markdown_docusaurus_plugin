@@ -162,14 +162,21 @@ test('blog: the other slash form never overwrites another page\'s twin or leaves
   const site = makeSite({ withDocs: false });
   write(path.join(site.siteDir, 'blog', 'a.md'), '---\ntitle: A\n---\n\nPost A.\n');
   write(path.join(site.siteDir, 'blog', 'a-index.md'), '---\ntitle: A Index\n---\n\nPost A index.\n');
-  // The post that owns /blog/a/index.md comes first, so a later overwrite would show.
-  site.routes = [
+  const colliding = [
     { path: '/blog/a/index', plugin: { name: BLOG, id: 'default' }, metadata: { sourceFilePath: 'blog/a-index.md' } },
     { path: '/blog/a', plugin: { name: BLOG, id: 'default' }, metadata: { sourceFilePath: 'blog/a.md' } },
   ];
+  // Whichever post is processed first, /blog/a/index.md stays the twin of the post that owns it.
+  site.routes = colliding;
   await run(site);
   assert.equal(read(site, 'blog/a.md'), '# A\n\nPost A.\n');
   assert.equal(read(site, 'blog/a/index.md'), '# A Index\n\nPost A index.\n');
+  const reversed = makeSite({ withDocs: false });
+  write(path.join(reversed.siteDir, 'blog', 'a.md'), '---\ntitle: A\n---\n\nPost A.\n');
+  write(path.join(reversed.siteDir, 'blog', 'a-index.md'), '---\ntitle: A Index\n---\n\nPost A index.\n');
+  reversed.routes = [...colliding].reverse();
+  await run(reversed);
+  assert.equal(read(reversed, 'blog/a/index.md'), '# A Index\n\nPost A index.\n');
 
   // A post routed at the baseUrl itself has no second form inside the build directory.
   const rootPost = makeSite({ baseUrl: '/blog/', routeBasePath: '/', trailingSlash: true, withDocs: false });
@@ -185,28 +192,104 @@ test('validateOptions: blog must be a boolean', () => {
   assert.equal(plugin.validateOptions({ options: {} }).blog, undefined);
 });
 
-test('allContentLoaded: the theme looks for blog posts only when the site has a blog plugin', async () => {
+test('global data: a docs-only site publishes exactly the 2.4.0 keys; the blog switch appears only with a blog plugin', async () => {
   const dataFor = async (rawOptions, allContent) => {
     const instance = plugin({ siteDir: '/tmp' }, plugin.validateOptions({ options: rawOptions }));
-    let data;
-    await instance.allContentLoaded({ allContent, actions: { setGlobalData: d => { data = d; } } });
-    return data;
+    const calls = { contentLoaded: undefined, allContentLoaded: 'not called' };
+    await instance.contentLoaded({ actions: { setGlobalData: d => { calls.contentLoaded = d; } } });
+    await instance.allContentLoaded({ allContent, actions: { setGlobalData: d => { calls.allContentLoaded = d; } } });
+    return calls;
   };
   const withBlog = { [DOCS]: { default: {} }, [BLOG]: { default: { blogPosts: [] } } };
   const docsOnly = { [DOCS]: { default: {} } };
-  // Docusaurus merges this over the contentLoaded data, so only the switch is set here.
-  assert.deepEqual(await dataFor({}, withBlog), { blog: true });
-  assert.deepEqual(await dataFor({}, docsOnly), { blog: false });
-  assert.deepEqual(await dataFor({ blog: false }, withBlog), { blog: false });
+
+  const docs = await dataFor({}, docsOnly);
+  assert.deepEqual(Object.keys(docs.contentLoaded), ['docsPath', 'aiProviders', 'aiPrompt']);
+  assert.equal(docs.allContentLoaded, 'not called');
+
+  // Docusaurus merges allContentLoaded data over contentLoaded data.
+  assert.deepEqual((await dataFor({}, withBlog)).allContentLoaded, { blog: true });
+  assert.equal((await dataFor({ blog: false }, withBlog)).allContentLoaded, 'not called');
+  assert.equal((await dataFor({}, undefined)).allContentLoaded, 'not called');
 });
 
-test('contentLoaded: publishes the blog switch for the theme (on unless blog: false)', async () => {
-  const dataFor = async (rawOptions) => {
-    const instance = plugin({ siteDir: '/tmp' }, plugin.validateOptions({ options: rawOptions }));
-    let data;
-    await instance.contentLoaded({ actions: { setGlobalData: d => { data = d; } } });
-    return data;
-  };
-  assert.equal((await dataFor({})).blog, true);
-  assert.equal((await dataFor({ blog: false })).blog, false);
+test('blog: the title comes from the blog plugin\'s parsed metadata, in the twin and in llms.txt', async () => {
+  const site = makeSite({ withDocs: false });
+  write(path.join(site.siteDir, 'blog', 'yaml.md'), "---\ntitle: 'It''s working' # internal note\n---\n\nBody.\n");
+  write(path.join(site.siteDir, 'blog', '2024-01-01-from-file-name.md'), 'No front matter, no heading.\n');
+  site.routes = [
+    { path: '/blog/yaml', plugin: { name: BLOG, id: 'default' }, metadata: { sourceFilePath: 'blog/yaml.md' } },
+    { path: '/blog/2024/01/01/from-file-name', plugin: { name: BLOG, id: 'default' }, metadata: { sourceFilePath: 'blog/2024-01-01-from-file-name.md' } },
+    { path: '/blog/first', plugin: { name: BLOG, id: 'default' }, metadata: { sourceFilePath: 'blog/first.md' } },
+  ];
+  site.plugins[0].content = { blogPosts: [
+    { metadata: { permalink: '/blog/yaml', title: "It's working" } },
+    { metadata: { permalink: '/blog/2024/01/01/from-file-name', title: 'from-file-name' } },
+    // /blog/first is not listed: its title falls back to the front matter line
+  ] };
+  await run(site);
+  assert.equal(read(site, 'blog/yaml.md'), "# It's working\n\nBody.\n");
+  assert.equal(read(site, 'blog/2024/01/01/from-file-name.md'), '# from-file-name\n\nNo front matter, no heading.\n');
+  assert.ok(read(site, 'blog/first.md').startsWith('# First Post\n'));
+  assert.equal(
+    read(site, 'llms.txt'),
+    "# Ex\n\n## Blog\n\n- [It's working](https://ex.test/blog/yaml.md)\n- [from-file-name](https://ex.test/blog/2024/01/01/from-file-name.md)\n- [First Post](https://ex.test/blog/first.md)\n"
+  );
+});
+
+test('blog: the second slash form never leaves the build directory', async () => {
+  const site = makeSite({ baseUrl: '/site/', routeBasePath: '/', trailingSlash: false, withDocs: false });
+  site.routes = [{ path: '/site/..', plugin: { name: BLOG, id: 'default' }, metadata: { sourceFilePath: 'blog/first.md' } }];
+  await run(site);
+  assert.ok(!fs.existsSync(path.join(site.outDir, '..', 'index.md')), 'nothing is written above the build directory');
+  assert.deepEqual(fs.readdirSync(path.join(site.outDir, '..')).sort(), ['build', 'site']);
+});
+
+test('blog: the second slash form does not replace a file that is already there, and a failure keeps the twin advertised', async () => {
+  const site = makeSite({ withDocs: false });
+  write(path.join(site.outDir, 'blog', 'first', 'index.md'), 'a static file');
+  // a directory where second's other form would go: the write cannot succeed
+  fs.mkdirSync(path.join(site.outDir, 'blog', 'second', 'index.md'), { recursive: true });
+  await run(site);
+  assert.equal(read(site, 'blog/first/index.md'), 'a static file');
+  assert.ok(read(site, 'blog/first.md').startsWith('# First Post\n'));
+  assert.ok(read(site, 'blog/second.md').startsWith('# Second: Post\n'));
+  assert.ok(read(site, 'blog/second/index.html').includes('href="https://ex.test/blog/second.md"'));
+  assert.ok(read(site, 'llms.txt').includes('- [Second: Post](https://ex.test/blog/second.md)'));
+});
+
+test('blog: a second slash form that cannot be written is reported, not fatal: the twin stays advertised', async () => {
+  const site = makeSite({ trailingSlash: false, withDocs: false });
+  // a regular file where the folder for /blog/second/index.md would have to be
+  write(path.join(site.outDir, 'blog', 'second'), 'a file, not a folder');
+  await run(site);
+  assert.ok(read(site, 'blog/second.md').startsWith('# Second: Post\n'));
+  assert.equal(read(site, 'blog/second'), 'a file, not a folder');
+  assert.ok(read(site, 'blog/second.html').includes('href="https://ex.test/blog/second.md"'));
+  assert.ok(read(site, 'llms.txt').includes('- [Second: Post](https://ex.test/blog/second.md)'));
+});
+
+test('blog: image folders are copied without replacing build files and without markdown sources', async () => {
+  const site = makeSite({ withDocs: false });
+  write(path.join(site.siteDir, 'blog', 'images', 'draft.md'), '---\ndraft: true\n---\nSecret draft.\n');
+  write(path.join(site.siteDir, 'blog', 'images', 'taken.png'), 'from the blog folder');
+  write(path.join(site.outDir, 'blog', 'images', 'taken.png'), 'already in the build');
+  await run(site);
+  assert.equal(read(site, 'blog/images/shot.png'), 'png');
+  assert.equal(read(site, 'blog/images/taken.png'), 'already in the build');
+  assert.ok(!exists(site, 'blog/images/draft.md'));
+});
+
+test('a regular file named images or img is not an image folder and does not stop the build', async () => {
+  const site = makeSite({});
+  fs.rmSync(path.join(site.siteDir, 'blog', 'images'), { recursive: true });
+  fs.rmSync(path.join(site.siteDir, 'docs', 'img'), { recursive: true });
+  write(path.join(site.siteDir, 'blog', 'images'), 'a file');
+  write(path.join(site.siteDir, 'docs', 'img'), 'a file');
+  await run(site);
+  assert.ok(read(site, 'blog/first.md').startsWith('# First Post\n'));
+  assert.ok(exists(site, 'docs/intro.md'));
+  assert.ok(!exists(site, 'blog/images'));
+  assert.ok(!exists(site, 'docs/img'));
+  assert.equal(read(site, 'blog/img/logo.png'), 'png');
 });

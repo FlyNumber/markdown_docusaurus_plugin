@@ -6,7 +6,15 @@ const { recordImgMapping } = require('./lib/img-mapping');
 const { normalizeAiOptions } = require('./lib/ai-providers');
 const { insertAlternateLink } = require('./lib/html-head');
 const { extractTitle, extractFrontMatterTitle, renderLlmsTxt } = require('./lib/llms-txt');
-const { BLOG_PLUGIN_NAME, isBlogRoute, getBlogPostAssets } = require('./lib/blog-routes');
+const { BLOG_PLUGIN_NAME, isBlogRoute, isInside, getBlogPostTitle, getBlogPostAssets } = require('./lib/blog-routes');
+
+// Blog image folders are copied without replacing anything already in the build
+// (a page, a twin, a static file), and markdown sources kept in them stay out.
+const BLOG_IMAGE_COPY_OPTIONS = {
+  overwrite: false,
+  errorOnExist: false,
+  filter: (source) => !/\.mdx?$/i.test(source),
+};
 
 /**
  * Docusaurus plugin to copy raw markdown files to build output
@@ -54,19 +62,19 @@ module.exports = function markdownSourcePlugin(context, options = {}) {
       // theme/Root.js through usePluginData('markdown-source-plugin').
       actions.setGlobalData({
         docsPath: normalizeDocsPath(options.docsPath),
-        blog: options.blog !== false,
         ...normalizeAiOptions(options),
       });
     },
 
     // Runs after every plugin has loaded its content; what is set here is
-    // merged over the data above. The theme only needs to look for blog post
-    // headers when the site has a blog, so a docs-only site keeps the exact
-    // runtime behaviour it had before blog support.
+    // merged over the data above. The theme looks for blog post headers only
+    // when told to, and it is told only when the site has a blog: a docs-only
+    // site publishes the same global data, and runs the same code, as before
+    // blog support.
     async allContentLoaded({ allContent, actions }) {
-      actions.setGlobalData({
-        blog: options.blog !== false && Boolean(allContent?.[BLOG_PLUGIN_NAME]),
-      });
+      if (options.blog !== false && allContent?.[BLOG_PLUGIN_NAME]) {
+        actions.setGlobalData({ blog: true });
+      }
     },
 
     async postBuild({ outDir, routes, baseUrl, siteConfig, i18n, plugins, localizationDir }) {
@@ -99,7 +107,7 @@ module.exports = function markdownSourcePlugin(context, options = {}) {
       const llmsEntries = []; // { title, url } per docs/page twin, in route order
       const blogLlmsEntries = []; // the same for blog posts
       const imgDirsToCopy = new Map(); // sourceImgDir -> Set<destImgDir>
-      const twinUrls = new Set(mdRoutes.map(route => getMarkdownUrl(route.path)));
+      const blogImgDirsToCopy = new Map(); // the same for blog image folders
 
       for (const route of mdRoutes) {
         const sourceRelPath = route.metadata.sourceFilePath;
@@ -124,9 +132,14 @@ module.exports = function markdownSourcePlugin(context, options = {}) {
         try {
           await fs.ensureDir(path.dirname(destPath));
           const content = await fs.readFile(sourcePath, 'utf8');
+          // Docusaurus' parsed title when the blog plugin's content is at hand,
+          // else the front matter line read here.
+          const blogTitle = blogAssets
+            ? getBlogPostTitle({ route, plugins }) || extractFrontMatterTitle(content)
+            : '';
           const cleanedContent = blogAssets
             ? cleanMarkdownForDisplay(content, routeDir, {
-                title: extractFrontMatterTitle(content),
+                title: blogTitle,
                 assetBase: blogAssets.assetBase,
                 baseUrl,
               })
@@ -138,22 +151,35 @@ module.exports = function markdownSourcePlugin(context, options = {}) {
           // A post is linked and shared in both trailing-slash forms, and many
           // hosts answer both, so its twin is written for the other form as well
           // (/blog/post/index.md and /blog/post.md). Only the route's own form
-          // is advertised below.
+          // is advertised below. The extra copy is a convenience: it never
+          // replaces a file that is already there (another page's twin written
+          // earlier wins, and one written later overwrites it), never lands
+          // outside the build directory, and its failure does not undo the twin
+          // above.
           if (blogAssets) {
             const otherForm = getOtherSlashForm(route.path);
             const otherUrl = otherForm && getMarkdownUrl(otherForm);
             const insideSite = otherUrl && (baseUrl === '/' || otherUrl.startsWith(baseUrl));
-            if (insideSite && !twinUrls.has(otherUrl)) {
-              const otherDest = path.join(outDir, stripBaseUrl(otherUrl, baseUrl));
-              await fs.ensureDir(path.dirname(otherDest));
-              await fs.writeFile(otherDest, cleanedContent, 'utf8');
+            const otherDest = insideSite ? path.join(outDir, stripBaseUrl(otherUrl, baseUrl)) : null;
+            if (otherDest && isInside(outDir, otherDest)) {
+              try {
+                if (!(await fs.pathExists(otherDest))) {
+                  await fs.ensureDir(path.dirname(otherDest));
+                  await fs.writeFile(otherDest, cleanedContent, 'utf8');
+                }
+              } catch (error) {
+                console.error(`  ✗ Failed to write ${path.relative(outDir, otherDest)}:`, error.message);
+              }
             }
           }
 
           // Advertise the twin: <link rel="alternate" type="text/markdown"> in the
           // page's built HTML, and an entry for llms.txt.
           const absoluteMdUrl = siteUrl + fetchUrl;
-          (blogAssets ? blogLlmsEntries : llmsEntries).push({ title: extractTitle(content, route.path), url: absoluteMdUrl });
+          (blogAssets ? blogLlmsEntries : llmsEntries).push({
+            title: blogTitle || extractTitle(content, route.path),
+            url: absoluteMdUrl,
+          });
           const htmlRelPath = stripBaseUrl(getHtmlOutputPath(route.path, config.trailingSlash), baseUrl);
           const htmlPath = path.join(outDir, htmlRelPath);
           if (await fs.pathExists(htmlPath)) {
@@ -172,7 +198,8 @@ module.exports = function markdownSourcePlugin(context, options = {}) {
         // folder, at the URL the cleaned markdown points to.
         if (blogAssets) {
           for (const { source, urlPath } of blogAssets.imageDirs) {
-            recordImgMapping(imgDirsToCopy, source, path.join(outDir, stripBaseUrl(urlPath, baseUrl)));
+            const dest = path.join(outDir, stripBaseUrl(urlPath, baseUrl));
+            if (isInside(outDir, dest)) recordImgMapping(blogImgDirsToCopy, source, dest);
           }
           continue;
         }
@@ -207,12 +234,18 @@ module.exports = function markdownSourcePlugin(context, options = {}) {
       // Copy image directories. Each source dir may have multiple destinations.
       console.log('[markdown-source-plugin] Copying image directories...');
       let imgDirCount = 0;
-      for (const [source, dests] of imgDirsToCopy) {
-        if (!(await fs.pathExists(source))) continue;
+      const copyJobs = [
+        ...[...imgDirsToCopy].map(([source, dests]) => ({ source, dests, copyOptions: undefined })),
+        ...[...blogImgDirsToCopy].map(([source, dests]) => ({ source, dests, copyOptions: BLOG_IMAGE_COPY_OPTIONS })),
+      ];
+      for (const { source, dests, copyOptions } of copyJobs) {
+        // Only a directory is an image folder (a file that merely has the name is skipped)
+        const stats = await fs.stat(source).catch(() => null);
+        if (!stats || !stats.isDirectory()) continue;
         const imageCount = fs.readdirSync(source).length;
         for (const dest of dests) {
           try {
-            await fs.copy(source, dest);
+            await fs.copy(source, dest, copyOptions);
             console.log(`  ✓ Copied: ${path.relative(context.siteDir, source)} → ${path.relative(outDir, dest)} (${imageCount} files)`);
             imgDirCount++;
           } catch (error) {

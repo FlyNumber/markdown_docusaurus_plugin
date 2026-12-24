@@ -27,7 +27,7 @@ const listDom = fakeDocument({}); // list, tag and archive pages: <h2> items, no
 test('selectors: docs header inside .markdown, blog post title as an h1 in a header directly under article', () => {
   assert.equal(DOCS_HEADER_SELECTOR, 'article .markdown header');
   assert.equal(BLOG_POST_TITLE_SELECTOR, 'article > header h1');
-  assert.equal(BLOG_POST_BODY_SELECTOR, ':scope > .markdown');
+  assert.equal(BLOG_POST_BODY_SELECTOR, ':scope > #__blog-post-container');
 });
 
 test('isDocsPage: prefix match, the bare prefix without its slash, and "/" for everything', () => {
@@ -61,7 +61,7 @@ test('findInjectionHeader: blog list, tag and archive pages get nothing', () => 
   assert.equal(findInjectionHeader(listDom, { docsPage: true, blog: true }), null);
 });
 
-test('findInjectionHeader: a standalone markdown page has the same header but no .markdown body, so it gets nothing', () => {
+test('findInjectionHeader: a standalone markdown page has the same header but no post body container, so it gets nothing', () => {
   assert.equal(findInjectionHeader(pageDom, { docsPage: false, blog: true }), null);
   assert.equal(findInjectionHeader(pageDom, { docsPage: true, blog: true }), null);
 });

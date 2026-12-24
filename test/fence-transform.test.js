@@ -69,14 +69,28 @@ test('a fence the transform moved into a blockquote gets the quote prefix on eve
   // Quote every line; the fence arrives as one placeholder glued to the line after it.
   const quote = (s) => s.split(/\n|(?<=\x00FENCE\d+\x00)/).map(line => '> ' + line).join('\n');
   assert.equal(
-    transformOutsideCodeFences(input, quote),
+    transformOutsideCodeFences(input, quote, { quoteAware: true }),
     '> intro\n> ```js\n> const a = 1;\n>\n> const b = 2;\n> ```\n\n> outro'
   );
 });
 
+test('quote-aware restore keeps a nested, indented quote prefix whole', () => {
+  const nested = (s) => s.replace(/(\x00FENCE\d+\x00)/, '>   > $1');
+  assert.equal(
+    transformOutsideCodeFences('~~~js\nx\ny\n~~~\n', nested, { quoteAware: true }),
+    '>   > ~~~js\n>   > x\n>   > y\n>   > ~~~\n'
+  );
+});
+
+test('without quoteAware (docs) a block behind a quote prefix is restored as it always was', () => {
+  const input = 'intro\n```js\nconst a = 1;\n```\noutro';
+  const quoteFirst = (s) => s.replace(/(\x00FENCE\d+\x00)/, '> $1');
+  assert.equal(transformOutsideCodeFences(input, quoteFirst), 'intro\n> ```js\nconst a = 1;\n```\noutro');
+});
+
 test('a fence that is not behind a quote prefix is restored untouched', () => {
   const input = 'text > not a quote\n```\n> looks quoted\n```\n';
-  assert.equal(transformOutsideCodeFences(input, (s) => s), input);
-  const moved = transformOutsideCodeFences('```\na\nb\n```\n', (s) => 'see: ' + s);
+  assert.equal(transformOutsideCodeFences(input, (s) => s, { quoteAware: true }), input);
+  const moved = transformOutsideCodeFences('```\na\nb\n```\n', (s) => 'see: ' + s, { quoteAware: true });
   assert.equal(moved, 'see: ```\na\nb\n```\n');
 });
