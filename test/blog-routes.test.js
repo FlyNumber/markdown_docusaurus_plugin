@@ -116,6 +116,22 @@ test('getBlogPostTitle: the parsed title of the post with this permalink, from t
   assert.equal(getBlogPostTitle({ route: { ...blogRoute('blog/b.md'), path: '/blog/b' }, plugins }), '');
 });
 
+test('getBlogPostTitle: matched by source file first, then by permalink whatever its trailing slash', () => {
+  const posts = [
+    { metadata: { source: '@site/blog/a.md', permalink: '/blog/other', title: 'By source' } },
+    { metadata: { source: '@site/blog/b.md', permalink: '/blog/b', title: 'By permalink' } },
+  ];
+  const plugins = [{ ...blogPlugin({}), content: { blogPosts: posts } }];
+  assert.equal(getBlogPostTitle({ route: { ...blogRoute('blog/a.md'), path: '/blog/a/' }, plugins }), 'By source');
+  assert.equal(getBlogPostTitle({ route: { ...blogRoute('blog/moved.md'), path: '/blog/b/' }, plugins }), 'By permalink');
+  assert.equal(getBlogPostTitle({ route: { ...blogRoute('blog/moved.md'), path: '/blog/bb/' }, plugins }), '');
+});
+
+test('getBlogPostTitle: a multi-line title becomes one line', () => {
+  const plugins = [{ ...blogPlugin({}), content: { blogPosts: [{ metadata: { source: '@site/blog/a.md', title: 'Spring\n\nLaunch' } }] } }];
+  assert.equal(getBlogPostTitle({ route: { ...blogRoute('blog/a.md'), path: '/blog/a' }, plugins }), 'Spring Launch');
+});
+
 test('getBlogPostTitle: no plugin list, no content or a non-string title gives an empty string', () => {
   const route = { ...blogRoute('blog/a.md'), path: '/blog/a' };
   assert.equal(getBlogPostTitle({ route, plugins: undefined }), '');

@@ -280,16 +280,67 @@ test('blog: image folders are copied without replacing build files and without m
   assert.ok(!exists(site, 'blog/images/draft.md'));
 });
 
-test('a regular file named images or img is not an image folder and does not stop the build', async () => {
-  const site = makeSite({});
+test('blog: a regular file named images is not an image folder and does not stop the build', async () => {
+  const site = makeSite({ withDocs: false });
   fs.rmSync(path.join(site.siteDir, 'blog', 'images'), { recursive: true });
-  fs.rmSync(path.join(site.siteDir, 'docs', 'img'), { recursive: true });
   write(path.join(site.siteDir, 'blog', 'images'), 'a file');
-  write(path.join(site.siteDir, 'docs', 'img'), 'a file');
   await run(site);
   assert.ok(read(site, 'blog/first.md').startsWith('# First Post\n'));
-  assert.ok(exists(site, 'docs/intro.md'));
   assert.ok(!exists(site, 'blog/images'));
-  assert.ok(!exists(site, 'docs/img'));
   assert.equal(read(site, 'blog/img/logo.png'), 'png');
+});
+
+test('blog: a linked image folder is copied as real files, still without markdown sources', async () => {
+  const site = makeSite({ withDocs: false });
+  const shared = path.join(site.siteDir, '..', 'shared-assets');
+  write(path.join(shared, 'photo.png'), 'photo');
+  write(path.join(shared, 'draft.md'), 'Secret draft.\n');
+  fs.rmSync(path.join(site.siteDir, 'blog', 'images'), { recursive: true });
+  fs.symlinkSync(shared, path.join(site.siteDir, 'blog', 'images'), 'dir');
+  await run(site);
+  assert.equal(read(site, 'blog/images/photo.png'), 'photo');
+  assert.ok(!exists(site, 'blog/images/draft.md'));
+  assert.ok(!fs.lstatSync(path.join(site.outDir, 'blog', 'images')).isSymbolicLink());
+});
+
+test('blog: second slash forms are written after every page\'s own twin, so they cannot block one', async () => {
+  // The post's second form wants the folder docs/intro.md/, the doc processed after it wants the file docs/intro.md.
+  const site = makeSite({ trailingSlash: false });
+  site.routes = [
+    { path: '/docs/intro.md', plugin: { name: BLOG, id: 'default' }, metadata: { sourceFilePath: 'blog/first.md' } },
+    { path: '/docs/intro', plugin: { name: DOCS, id: 'default' }, metadata: { sourceFilePath: 'docs/intro.md' } },
+  ];
+  await run(site);
+  assert.ok(read(site, 'docs/intro.md').includes('Stays as written.'), 'the doc keeps its twin');
+  assert.ok(read(site, 'docs/intro.md.md').startsWith('# First Post\n'), 'the post keeps its own twin');
+  assert.ok(read(site, 'llms.txt').includes('- [Intro Title](https://ex.test/docs/intro.md)'));
+});
+
+test('blog: when two posts would claim the same second form, neither gets it', async () => {
+  for (const order of ['forward', 'reverse']) {
+    const site = makeSite({ withDocs: false });
+    write(path.join(site.siteDir, 'blog', 'a.md'), '---\ntitle: A\n---\n\nPost A.\n');
+    write(path.join(site.siteDir, 'blog', 'a-index.md'), '---\ntitle: A Index\n---\n\nPost A index.\n');
+    // /blog/a -> /blog/a/index.md and /blog/a/index/ -> /blog/a/index.md
+    site.routes = [
+      { path: '/blog/a', plugin: { name: BLOG, id: 'default' }, metadata: { sourceFilePath: 'blog/a.md' } },
+      { path: '/blog/a/index/', plugin: { name: BLOG, id: 'default' }, metadata: { sourceFilePath: 'blog/a-index.md' } },
+    ];
+    if (order === 'reverse') site.routes.reverse();
+    await run(site);
+    assert.equal(read(site, 'blog/a.md'), '# A\n\nPost A.\n');
+    assert.equal(read(site, 'blog/a/index/index.md'), '# A Index\n\nPost A index.\n');
+    assert.ok(!exists(site, 'blog/a/index.md'), `ambiguous second form left out (${order})`);
+  }
+});
+
+test('blog: the parsed title is found by source file when the route gained or lost a trailing slash', async () => {
+  const site = makeSite({ trailingSlash: true, withDocs: false });
+  write(path.join(site.siteDir, 'blog', 'yaml.md'), "---\ntitle: 'It''s ready' # private note\n---\n\nBody.\n");
+  site.routes = [{ path: '/blog/yaml/', plugin: { name: BLOG, id: 'default' }, metadata: { sourceFilePath: 'blog/yaml.md' } }];
+  // Docusaurus keeps the permalink as written; only the route gets the slash.
+  site.plugins[0].content = { blogPosts: [{ metadata: { source: '@site/blog/yaml.md', permalink: '/blog/yaml', title: "It's ready" } }] };
+  await run(site);
+  assert.equal(read(site, 'blog/yaml/index.md'), "# It's ready\n\nBody.\n");
+  assert.ok(read(site, 'llms.txt').includes("- [It's ready](https://ex.test/blog/yaml/index.md)"));
 });

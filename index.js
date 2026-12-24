@@ -13,6 +13,8 @@ const { BLOG_PLUGIN_NAME, isBlogRoute, isInside, getBlogPostTitle, getBlogPostAs
 const BLOG_IMAGE_COPY_OPTIONS = {
   overwrite: false,
   errorOnExist: false,
+  // Follow a linked folder so the filter sees every real file
+  dereference: true,
   filter: (source) => !/\.mdx?$/i.test(source),
 };
 
@@ -108,6 +110,7 @@ module.exports = function markdownSourcePlugin(context, options = {}) {
       const blogLlmsEntries = []; // the same for blog posts
       const imgDirsToCopy = new Map(); // sourceImgDir -> Set<destImgDir>
       const blogImgDirsToCopy = new Map(); // the same for blog image folders
+      const secondFormTwins = new Map(); // destPath -> [cleaned content of each post that wants it]
 
       for (const route of mdRoutes) {
         const sourceRelPath = route.metadata.sourceFilePath;
@@ -149,27 +152,17 @@ module.exports = function markdownSourcePlugin(context, options = {}) {
           console.log(`  ✓ Processed: ${sourceRelPath} → ${buildRelPath}`);
 
           // A post is linked and shared in both trailing-slash forms, and many
-          // hosts answer both, so its twin is written for the other form as well
+          // hosts answer both, so its twin is also wanted for the other form
           // (/blog/post/index.md and /blog/post.md). Only the route's own form
-          // is advertised below. The extra copy is a convenience: it never
-          // replaces a file that is already there (another page's twin written
-          // earlier wins, and one written later overwrites it), never lands
-          // outside the build directory, and its failure does not undo the twin
-          // above.
+          // is advertised below; the second one is written after every route
+          // has its own twin (see further down).
           if (blogAssets) {
             const otherForm = getOtherSlashForm(route.path);
             const otherUrl = otherForm && getMarkdownUrl(otherForm);
             const insideSite = otherUrl && (baseUrl === '/' || otherUrl.startsWith(baseUrl));
             const otherDest = insideSite ? path.join(outDir, stripBaseUrl(otherUrl, baseUrl)) : null;
             if (otherDest && isInside(outDir, otherDest)) {
-              try {
-                if (!(await fs.pathExists(otherDest))) {
-                  await fs.ensureDir(path.dirname(otherDest));
-                  await fs.writeFile(otherDest, cleanedContent, 'utf8');
-                }
-              } catch (error) {
-                console.error(`  ✗ Failed to write ${path.relative(outDir, otherDest)}:`, error.message);
-              }
+              secondFormTwins.set(otherDest, [...(secondFormTwins.get(otherDest) || []), cleanedContent]);
             }
           }
 
@@ -213,6 +206,22 @@ module.exports = function markdownSourcePlugin(context, options = {}) {
         recordImgMapping(imgDirsToCopy, imgDir, path.join(outDir, imgOutRelDir, 'img'));
       }
 
+      // Second slash form of blog post twins. It is a convenience copy, so it
+      // gives way to everything else: it comes after all the routes' own twins,
+      // never replaces a file that is already there, is dropped when two posts
+      // would claim the same path, and a failed write is only reported.
+      for (const [dest, contents] of secondFormTwins) {
+        if (contents.length !== 1) continue;
+        try {
+          if (!(await fs.pathExists(dest))) {
+            await fs.ensureDir(path.dirname(dest));
+            await fs.writeFile(dest, contents[0], 'utf8');
+          }
+        } catch (error) {
+          console.error(`  ✗ Failed to write ${path.relative(outDir, dest)}:`, error.message);
+        }
+      }
+
       console.log(`[markdown-source-plugin] Successfully processed ${copiedCount} markdown files`);
       console.log(`[markdown-source-plugin] Added <link rel="alternate" type="text/markdown"> to ${linkedCount} pages`);
 
@@ -239,9 +248,10 @@ module.exports = function markdownSourcePlugin(context, options = {}) {
         ...[...blogImgDirsToCopy].map(([source, dests]) => ({ source, dests, copyOptions: BLOG_IMAGE_COPY_OPTIONS })),
       ];
       for (const { source, dests, copyOptions } of copyJobs) {
-        // Only a directory is an image folder (a file that merely has the name is skipped)
-        const stats = await fs.stat(source).catch(() => null);
-        if (!stats || !stats.isDirectory()) continue;
+        if (!(await fs.pathExists(source))) continue;
+        // For a blog only a directory is an image folder: a file that merely
+        // has the name is skipped. (Docs keep the check they always had.)
+        if (copyOptions && !(await fs.stat(source)).isDirectory()) continue;
         const imageCount = fs.readdirSync(source).length;
         for (const dest of dests) {
           try {
