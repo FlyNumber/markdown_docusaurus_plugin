@@ -18,6 +18,8 @@ const BLOCKS = {
     '[Twitter Post](https://twitter.com/i/status/1)', '![Alt text](/blog/images/a.png)',
     'Trailing spaces  ', 'Watch the video: [Demo](https://www.youtube.com/watch?v=abc)',
     '\\- not a list', '&gt; not a quote', '| a | b |\n| - | - |',
+    // a no-break space is text: a line holding only one is not a blank line
+    '\u00a0', 'Title\n\u00a0',
   ],
   'underline alone': ['===', '=', '---', '***', '___', '- - -', '_ _ _', '***  ', '==', '= = =', '--', '   ===', '    ===', '\t==='],
   'fenced code': [
@@ -34,13 +36,24 @@ const BLOCKS = {
     '<DIV>', '<h1>Title</h1>', '<script>', '<!DOCTYPE html>', '<?php ?>', '<![CDATA[x]]>',
     '<Component prop={x} />', '<my-element attr>', '<a b="c"d>', '<div', '< div>', '<b>bold</b>', '<em>',
     // names that only begin with an HTML block name
-    '<TitleBar prop="x" />', '<divider',
+    '<TitleBar prop="x" />', '<divider', '<div-x>', '<div/x>', '<pre/>', '</pre>', '<PRE>',
+    // the CDATA opening is the one case-sensitive start
+    '<![cdata[x]]>', '<![CDATA[',
+    // a tag alone on its line: attribute forms as the parser's tokenizer reads them
+    '<a href=x/y>', '<a href=x?y=z>', '<a b=c/>', "<a b='c'/>", '<a b="c"/ >', '<a b=c d=e>', '<a b = c>', '<a b=>',
+    '<a b==c>', '<a b="c"=d>', '<a :b _c=1 d.e-f:g=2>', '<a/ >', '<a / >', '</a/>', '</a b>', '<a b=c"d>',
+    "<a b=c'd>", '<a b=c`d>', '<a b=c<d>', "<a b='c' d>", "<a b='c'd>", '<a b=c/d/>', '<a b="c" >  ', '<a b="c>',
+    '<a b = "c">', '<a b="it\'s">', '<a b=c=>', '<a b=c="d">', '<a_b>', '<a:b>', '<div/>', '</div/>',
+    // indentation in front of a tag or of markup: up to three spaces, and a no-break space is not indentation
+    '  <Comp prop="x" />', '   <a href="x">', '\u00a0<Comp />', '   <!-- indented comment -->', '  <?x', ' <!X',
   ],
   'import or export': ["import X from 'y';", 'export const a = 1;'],
   'block quote': ['> quote', '> quote\ncontinued', '>', '   > three spaces in', '> # Quoted heading', '>quote', '    > four in'],
   list: [
     '- item', '* item', '+ item', '1. item', '2. item', '1) item', '-', '*', '+', '- item\n  more', '10. item',
     '- # Heading in a list', '-item', '1.item', '1.', '- [ ] task', '*\titem', '1234567890. item',
+    // a no-break space is content, not the space after the marker
+    '- \u00a0item', '1. \u00a0item', '-\u00a0item',
   ],
   'truncate marker': ['<!-- truncate -->', '{/* truncate */}'],
   admonition: [':::note', ':::tip Title', ':::info[Title]', ':::note\nBody\n:::'],
@@ -72,7 +85,7 @@ const CORE = pick([
 ]);
 
 const JOINS = ['\n', '\n\n'];
-const LEADS = ['', '\n', '  \n\n'];
+const LEADS = ['', '\n', '  \n\n', '\ufeff', '\ufeff\n'];
 
 // → [{ text, kinds }]
 function generateOpenings() {
@@ -91,6 +104,14 @@ function generateOpenings() {
   for (const b of ALL) for (const j1 of JOINS) for (const j2 of JOINS) add([paragraph, b, underline], [j1, j2]);
   for (const a of CORE) for (const b of CORE) for (const c of CORE) {
     for (const j1 of JOINS) for (const j2 of JOINS) add([a, b, c], [j1, j2]);
+  }
+  // Other line endings: the two-block openings of the core set again, with
+  // carriage returns and with CRLF.
+  for (const a of CORE) for (const b of FOLLOWERS) for (const j of JOINS) {
+    for (const lineEnding of ['\r', '\r\n']) {
+      const text = `${a.text}${j}${b.text}\n`.replace(/\n/g, lineEnding);
+      openings.push({ text, kinds: [a.kind, b.kind] });
+    }
   }
   return openings;
 }
