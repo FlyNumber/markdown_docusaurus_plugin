@@ -6,17 +6,31 @@ const { recordImgMapping } = require('./lib/img-mapping');
 const { normalizeAiOptions } = require('./lib/ai-providers');
 const { insertAlternateLink } = require('./lib/html-head');
 const { extractTitle, extractFrontMatterTitle, renderLlmsTxt } = require('./lib/llms-txt');
-const { BLOG_PLUGIN_NAME, isBlogRoute, isInside, getBlogPostTitle, getBlogPostAssets } = require('./lib/blog-routes');
+const { BLOG_PLUGIN_NAME, isBlogRoute, getBlogPostTitle, getBlogPostAssets } = require('./lib/blog-routes');
+const { isInside, resolvesInside } = require('./lib/path-inside');
+
+const MARKDOWN_FILE = /\.mdx?$/i;
 
 // Blog image folders are copied without replacing anything already in the build
-// (a page, a twin, a static file), and markdown sources kept in them stay out.
-const BLOG_IMAGE_COPY_OPTIONS = {
-  overwrite: false,
-  errorOnExist: false,
-  // Follow a linked folder so the filter sees every real file
-  dereference: true,
-  filter: (source) => !/\.mdx?$/i.test(source),
-};
+// (a page, a twin, a static file). Item by item the filter leaves out markdown
+// sources (by name, and by the file a link points at) and anything whose
+// destination would follow a link out of the build directory; `refused`
+// collects the latter for the log.
+function blogImageCopyOptions(outDir, refused) {
+  return {
+    overwrite: false,
+    errorOnExist: false,
+    // Follow a linked folder so the filter sees every real file
+    dereference: true,
+    filter: async (source, dest) => {
+      if (MARKDOWN_FILE.test(source)) return false;
+      if (MARKDOWN_FILE.test(await fs.realpath(source).catch(() => source))) return false;
+      if (await resolvesInside(outDir, dest)) return true;
+      refused.push(dest);
+      return false;
+    },
+  };
+}
 
 /**
  * Docusaurus plugin to copy raw markdown files to build output
@@ -244,18 +258,23 @@ module.exports = function markdownSourcePlugin(context, options = {}) {
       console.log('[markdown-source-plugin] Copying image directories...');
       let imgDirCount = 0;
       const copyJobs = [
-        ...[...imgDirsToCopy].map(([source, dests]) => ({ source, dests, copyOptions: undefined })),
-        ...[...blogImgDirsToCopy].map(([source, dests]) => ({ source, dests, copyOptions: BLOG_IMAGE_COPY_OPTIONS })),
+        ...[...imgDirsToCopy].map(([source, dests]) => ({ source, dests, blog: false })),
+        ...[...blogImgDirsToCopy].map(([source, dests]) => ({ source, dests, blog: true })),
       ];
-      for (const { source, dests, copyOptions } of copyJobs) {
+      for (const { source, dests, blog } of copyJobs) {
         if (!(await fs.pathExists(source))) continue;
         // For a blog only a directory is an image folder: a file that merely
         // has the name is skipped. (Docs keep the check they always had.)
-        if (copyOptions && !(await fs.stat(source)).isDirectory()) continue;
+        if (blog && !(await fs.stat(source)).isDirectory()) continue;
         const imageCount = fs.readdirSync(source).length;
         for (const dest of dests) {
           try {
-            await fs.copy(source, dest, copyOptions);
+            const refused = [];
+            await fs.copy(source, dest, blog ? blogImageCopyOptions(outDir, refused) : undefined);
+            if (refused.length > 0) {
+              console.error(`  ✗ Not copied, the destination is a link out of the build directory: ${refused.map(item => path.relative(outDir, item)).join(', ')}`);
+              if (refused.includes(dest)) continue;
+            }
             console.log(`  ✓ Copied: ${path.relative(context.siteDir, source)} → ${path.relative(outDir, dest)} (${imageCount} files)`);
             imgDirCount++;
           } catch (error) {

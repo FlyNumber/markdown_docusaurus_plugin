@@ -344,3 +344,59 @@ test('blog: the parsed title is found by source file when the route gained or lo
   assert.equal(read(site, 'blog/yaml/index.md'), "# It's ready\n\nBody.\n");
   assert.ok(read(site, 'llms.txt').includes("- [It's ready](https://ex.test/blog/yaml/index.md)"));
 });
+
+test('docs: the img folder copy replaces a file already in the build, as it did in 2.4.0', async () => {
+  const site = makeSite({});
+  write(path.join(site.outDir, 'docs', 'img', 'pic.png'), 'older file');
+  await run(site);
+  assert.equal(read(site, 'docs/img/pic.png'), 'png');
+});
+
+test('blog: an image folder copy never writes through a link that an earlier copy put in the build', async () => {
+  // A standalone page under /blog/ whose img folder is a link to a shared folder:
+  // the page's copy (unchanged from 2.4.0) puts build/blog/img there as a link.
+  // The blog's own img folder has the same destination and must not follow it.
+  const site = makeSite({ trailingSlash: true, withDocs: false });
+  const shared = path.join(site.siteDir, '..', 'shared');
+  write(path.join(shared, 'kept.png'), 'shared file');
+  write(path.join(site.siteDir, 'src', 'pages', 'blog', 'about.md'), '# About\n');
+  fs.symlinkSync(shared, path.join(site.siteDir, 'src', 'pages', 'blog', 'img'), 'dir');
+  site.routes.unshift({
+    path: '/blog/about',
+    plugin: { name: 'docusaurus-plugin-content-pages', id: 'default' },
+    metadata: { sourceFilePath: 'src/pages/blog/about.md' },
+  });
+  await run(site);
+  assert.deepEqual(fs.readdirSync(shared), ['kept.png'], 'nothing is written into the linked folder');
+  assert.equal(read(site, 'blog/images/shot.png'), 'png', 'the other image folder is still copied');
+});
+
+test('blog: the same holds for a linked folder one level down inside the image folder', async () => {
+  const site = makeSite({ trailingSlash: true, withDocs: false });
+  const shared = path.join(site.siteDir, '..', 'shared');
+  write(path.join(shared, 'kept.png'), 'shared file');
+  // the page's img folder is copied to build/blog/img/img, as a link
+  write(path.join(site.siteDir, 'src', 'pages', 'blog', 'img', 'about.md'), '# About\n');
+  fs.symlinkSync(shared, path.join(site.siteDir, 'src', 'pages', 'blog', 'img', 'img'), 'dir');
+  write(path.join(site.siteDir, 'blog', 'img', 'img', 'nested.png'), 'png');
+  site.routes.unshift({
+    path: '/blog/img/about',
+    plugin: { name: 'docusaurus-plugin-content-pages', id: 'default' },
+    metadata: { sourceFilePath: 'src/pages/blog/img/about.md' },
+  });
+  await run(site);
+  assert.deepEqual(fs.readdirSync(shared), ['kept.png']);
+  assert.equal(read(site, 'blog/img/logo.png'), 'png', 'the rest of the folder is copied');
+});
+
+test('blog: a link inside an image folder that points at a markdown file is left out like the file itself', async () => {
+  const site = makeSite({ withDocs: false });
+  write(path.join(site.siteDir, 'blog', 'draft.md'), '---\ndraft: true\n---\nSecret draft.\n');
+  fs.symlinkSync(path.join('..', 'draft.md'), path.join(site.siteDir, 'blog', 'images', 'notes.txt'), 'file');
+  // and a file is judged by its own name too, whatever it links to
+  fs.symlinkSync('shot.png', path.join(site.siteDir, 'blog', 'images', 'alias.md'), 'file');
+  await run(site);
+  assert.ok(!exists(site, 'blog/images/notes.txt'));
+  assert.ok(!exists(site, 'blog/images/alias.md'));
+  assert.equal(read(site, 'blog/images/shot.png'), 'png');
+});
