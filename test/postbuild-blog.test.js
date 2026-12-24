@@ -1,0 +1,212 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const plugin = require('../index');
+
+const HTML = '<!doctype html><html><head><title>t</title></head><body></body></html>';
+const BLOG = 'docusaurus-plugin-content-blog';
+const DOCS = 'docusaurus-plugin-content-docs';
+
+const POST_ONE = '---\ntitle: First Post\nslug: first/\n---\n\nHello.\n\n<!-- truncate -->\n\n![Shot](./images/shot.png)\n\n:::note\nA note.\n:::\n';
+const POST_TWO = '---\ntitle: "Second: Post"\n---\n\n<TwitterTweetEmbed tweetId="42" />\n';
+const DOC = '---\ntitle: Intro Title\n---\n\n<!-- truncate -->\n\n:::note\nStays as written.\n:::\n\n![Pic](./img/pic.png)\n';
+
+function write(file, content) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, content);
+}
+
+// A site with one doc and two blog posts. `blogBase` is the blog's URL prefix
+// below baseUrl ('' when the blog is the site root); `slash` appends the
+// trailing slash Docusaurus adds under trailingSlash: true.
+function makeSite({ baseUrl = '/', routeBasePath = 'blog', trailingSlash, withDocs = true }) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mdsp-blog-'));
+  const siteDir = path.join(root, 'site');
+  const outDir = path.join(root, 'build');
+  const slash = trailingSlash === true ? '/' : '';
+  const blogBase = routeBasePath === '/' ? '' : `${routeBasePath}/`;
+  const html = (rel) => write(
+    trailingSlash === false ? path.join(outDir, `${rel}.html`) : path.join(outDir, rel, 'index.html'),
+    HTML
+  );
+
+  write(path.join(siteDir, 'blog', 'first.md'), POST_ONE);
+  write(path.join(siteDir, 'blog', 'second.md'), POST_TWO);
+  write(path.join(siteDir, 'blog', 'images', 'shot.png'), 'png');
+  write(path.join(siteDir, 'blog', 'img', 'logo.png'), 'png');
+  html(`${blogBase}first`);
+  html(`${blogBase}second`);
+  const routes = [
+    { path: `${baseUrl}${blogBase}first${slash}`, plugin: { name: BLOG, id: 'default' }, metadata: { sourceFilePath: 'blog/first.md' } },
+    { path: `${baseUrl}${blogBase}second${slash}`, plugin: { name: BLOG, id: 'default' }, metadata: { sourceFilePath: 'blog/second.md' } },
+    { path: `${baseUrl}${blogBase}archive${slash}`, plugin: { name: BLOG, id: 'default' } },
+  ];
+  if (withDocs) {
+    write(path.join(siteDir, 'docs', 'intro.md'), DOC);
+    write(path.join(siteDir, 'docs', 'img', 'pic.png'), 'png');
+    html('docs/intro');
+    routes.unshift({ path: `${baseUrl}docs/intro${slash}`, plugin: { name: DOCS, id: 'default' }, metadata: { sourceFilePath: 'docs/intro.md' } });
+  }
+  const plugins = [
+    { name: BLOG, options: { id: 'default', path: 'blog', routeBasePath } },
+    { name: DOCS, options: { id: 'default', path: 'docs', routeBasePath: 'docs' } },
+  ];
+  const siteConfig = { url: 'https://ex.test', title: 'Ex', tagline: '', baseUrl, trailingSlash };
+  return { siteDir, outDir, routes, plugins, siteConfig, baseUrl };
+}
+
+async function run(site, rawOptions = {}) {
+  const options = plugin.validateOptions({ options: rawOptions });
+  const instance = plugin({ siteDir: site.siteDir, siteConfig: site.siteConfig }, options);
+  const log = console.log; const err = console.error;
+  console.log = () => {}; console.error = () => {};
+  try {
+    await instance.postBuild({
+      outDir: site.outDir, routes: site.routes, baseUrl: site.baseUrl,
+      siteConfig: site.siteConfig, plugins: site.plugins,
+    });
+  } finally {
+    console.log = log; console.error = err;
+  }
+}
+
+const read = (site, rel) => fs.readFileSync(path.join(site.outDir, rel), 'utf8');
+const exists = (site, rel) => fs.existsSync(path.join(site.outDir, rel));
+function listFiles(dir, base = dir) {
+  return fs.readdirSync(dir, { withFileTypes: true })
+    .flatMap(entry => entry.isDirectory()
+      ? listFiles(path.join(dir, entry.name), base)
+      : [path.relative(base, path.join(dir, entry.name))])
+    .sort();
+}
+
+test('blog: posts on a default site get cleaned twins in both slash forms, one copy of images/, and a Blog section', async () => {
+  const site = makeSite({});
+  await run(site);
+
+  const first = '# First Post\n\nHello.\n\n![Shot](/blog/images/shot.png)\n\n**Note**\n> A note.\n';
+  assert.equal(read(site, 'blog/first.md'), first);
+  assert.equal(read(site, 'blog/first/index.md'), first);
+  assert.equal(read(site, 'blog/second.md'), '# Second: Post\n\n[Twitter Post](https://twitter.com/i/status/42)\n');
+  assert.equal(read(site, 'blog/second/index.md'), read(site, 'blog/second.md'));
+
+  assert.equal(read(site, 'blog/images/shot.png'), 'png');
+  assert.equal(read(site, 'blog/img/logo.png'), 'png');
+  assert.ok(!exists(site, 'blog/first/images'), 'images are not copied once per post');
+
+  // Only the route's own form is advertised
+  assert.ok(read(site, 'blog/first/index.html').includes('<link rel="alternate" type="text/markdown" href="https://ex.test/blog/first.md"></head>'));
+  assert.equal(
+    read(site, 'llms.txt'),
+    '# Ex\n\n## Docs\n\n- [Intro Title](https://ex.test/docs/intro.md)\n\n## Blog\n\n- [First Post](https://ex.test/blog/first.md)\n- [Second: Post](https://ex.test/blog/second.md)\n'
+  );
+});
+
+test('blog: a blog-only site under baseUrl /blog/ with trailing slashes (routeBasePath "/")', async () => {
+  const site = makeSite({ baseUrl: '/blog/', routeBasePath: '/', trailingSlash: true, withDocs: false });
+  await run(site);
+
+  // Routes are /blog/first/ and /blog/second/; the build directory is the baseUrl root.
+  assert.deepEqual(listFiles(site.outDir), [
+    'first.md', 'first/index.html', 'first/index.md',
+    'images/shot.png', 'img/logo.png', 'llms.txt',
+    'second.md', 'second/index.html', 'second/index.md',
+  ]);
+  assert.equal(read(site, 'first/index.md'), '# First Post\n\nHello.\n\n![Shot](/blog/images/shot.png)\n\n**Note**\n> A note.\n');
+  assert.equal(read(site, 'first.md'), read(site, 'first/index.md'));
+  assert.ok(read(site, 'first/index.html').includes('href="https://ex.test/blog/first/index.md"'));
+  assert.equal(
+    read(site, 'llms.txt'),
+    '# Ex\n\n## Blog\n\n- [First Post](https://ex.test/blog/first/index.md)\n- [Second: Post](https://ex.test/blog/second/index.md)\n'
+  );
+});
+
+test('blog: trailingSlash false links the .md form and still writes the index.md form', async () => {
+  const site = makeSite({ trailingSlash: false, withDocs: false });
+  await run(site);
+  assert.ok(read(site, 'blog/first.html').includes('href="https://ex.test/blog/first.md"'));
+  assert.equal(read(site, 'blog/first/index.md'), read(site, 'blog/first.md'));
+});
+
+test('blog: the docs page on the same site is written exactly as on a docs-only site', async () => {
+  const mixed = makeSite({});
+  await run(mixed);
+  const docsOnly = makeSite({});
+  docsOnly.routes = docsOnly.routes.filter(route => route.plugin.name === DOCS);
+  await run(docsOnly);
+
+  const doc = '<!-- truncate -->\n\n:::note\nStays as written.\n:::\n\n![Pic](/docs/img/pic.png)\n';
+  assert.equal(read(mixed, 'docs/intro.md'), doc);
+  assert.equal(read(docsOnly, 'docs/intro.md'), doc);
+  assert.equal(read(mixed, 'docs/intro/index.html'), read(docsOnly, 'docs/intro/index.html'));
+  assert.equal(read(mixed, 'docs/img/pic.png'), 'png');
+  assert.ok(!exists(mixed, 'docs/intro/index.md'), 'docs keep one twin per route');
+  // and the docs-only site has no trace of the blog
+  assert.equal(read(docsOnly, 'llms.txt'), '# Ex\n\n## Docs\n\n- [Intro Title](https://ex.test/docs/intro.md)\n');
+  assert.deepEqual(listFiles(docsOnly.outDir).filter(file => file.endsWith('.md')), ['docs/intro.md']);
+});
+
+test('blog: false leaves blog posts out entirely', async () => {
+  const site = makeSite({});
+  await run(site, { blog: false });
+  assert.deepEqual(listFiles(site.outDir).filter(file => file.endsWith('.md')), ['docs/intro.md']);
+  assert.ok(!exists(site, 'blog/images'));
+  assert.equal(read(site, 'blog/first/index.html'), HTML);
+  assert.equal(read(site, 'llms.txt'), '# Ex\n\n## Docs\n\n- [Intro Title](https://ex.test/docs/intro.md)\n');
+});
+
+test('blog: the other slash form never overwrites another page\'s twin or leaves the site', async () => {
+  // /blog/a/index is its own post, so /blog/a's second form (/blog/a/index.md) is already taken.
+  const site = makeSite({ withDocs: false });
+  write(path.join(site.siteDir, 'blog', 'a.md'), '---\ntitle: A\n---\n\nPost A.\n');
+  write(path.join(site.siteDir, 'blog', 'a-index.md'), '---\ntitle: A Index\n---\n\nPost A index.\n');
+  // The post that owns /blog/a/index.md comes first, so a later overwrite would show.
+  site.routes = [
+    { path: '/blog/a/index', plugin: { name: BLOG, id: 'default' }, metadata: { sourceFilePath: 'blog/a-index.md' } },
+    { path: '/blog/a', plugin: { name: BLOG, id: 'default' }, metadata: { sourceFilePath: 'blog/a.md' } },
+  ];
+  await run(site);
+  assert.equal(read(site, 'blog/a.md'), '# A\n\nPost A.\n');
+  assert.equal(read(site, 'blog/a/index.md'), '# A Index\n\nPost A index.\n');
+
+  // A post routed at the baseUrl itself has no second form inside the build directory.
+  const rootPost = makeSite({ baseUrl: '/blog/', routeBasePath: '/', trailingSlash: true, withDocs: false });
+  rootPost.routes = [{ path: '/blog/', plugin: { name: BLOG, id: 'default' }, metadata: { sourceFilePath: 'blog/first.md' } }];
+  await run(rootPost);
+  assert.deepEqual(listFiles(rootPost.outDir).filter(file => file.endsWith('.md')), ['index.md']);
+  assert.ok(!fs.existsSync(path.join(rootPost.outDir, '..', 'blog.md')));
+});
+
+test('validateOptions: blog must be a boolean', () => {
+  assert.throws(() => plugin.validateOptions({ options: { blog: 'yes' } }), /\[markdown-source-plugin\] .*blog must be true or false/);
+  assert.equal(plugin.validateOptions({ options: { blog: false } }).blog, false);
+  assert.equal(plugin.validateOptions({ options: {} }).blog, undefined);
+});
+
+test('allContentLoaded: the theme looks for blog posts only when the site has a blog plugin', async () => {
+  const dataFor = async (rawOptions, allContent) => {
+    const instance = plugin({ siteDir: '/tmp' }, plugin.validateOptions({ options: rawOptions }));
+    let data;
+    await instance.allContentLoaded({ allContent, actions: { setGlobalData: d => { data = d; } } });
+    return data;
+  };
+  const withBlog = { [DOCS]: { default: {} }, [BLOG]: { default: { blogPosts: [] } } };
+  const docsOnly = { [DOCS]: { default: {} } };
+  // Docusaurus merges this over the contentLoaded data, so only the switch is set here.
+  assert.deepEqual(await dataFor({}, withBlog), { blog: true });
+  assert.deepEqual(await dataFor({}, docsOnly), { blog: false });
+  assert.deepEqual(await dataFor({ blog: false }, withBlog), { blog: false });
+});
+
+test('contentLoaded: publishes the blog switch for the theme (on unless blog: false)', async () => {
+  const dataFor = async (rawOptions) => {
+    const instance = plugin({ siteDir: '/tmp' }, plugin.validateOptions({ options: rawOptions }));
+    let data;
+    await instance.contentLoaded({ actions: { setGlobalData: d => { data = d; } } });
+    return data;
+  };
+  assert.equal((await dataFor({})).blog, true);
+  assert.equal((await dataFor({ blog: false })).blog, false);
+});

@@ -5,6 +5,7 @@ import { createRoot } from 'react-dom/client';
 import { usePluginData } from '@docusaurus/useGlobalData';
 import MarkdownActionsDropdown from '../components/MarkdownActionsDropdown';
 import { decodeHashSafely } from '../lib/decode-hash';
+import { isDocsPage, findInjectionHeader } from '../lib/injection-target';
 
 // root.unmount() must not run while React is rendering or committing. Our
 // effect cleanup runs inside React's commit phase, so a synchronous unmount
@@ -18,7 +19,7 @@ export default function Root({ children }) {
   const { hash, pathname } = useLocation();
   // validateOptions guarantees the default instance exists; the fallback keeps a
   // site rendering (with default docsPath) rather than crashing if it ever does not.
-  const { docsPath = '/docs/', aiProviders, aiPrompt } =
+  const { docsPath = '/docs/', blog = true, aiProviders, aiPrompt } =
     usePluginData('markdown-source-plugin') || {};
   const dropdownRootRef = useRef(null);
   const containerRef = useRef(null);
@@ -50,14 +51,13 @@ export default function Root({ children }) {
     };
   }, [hash]);
 
-  // Inject dropdown button into article header
+  // Inject dropdown button into the article header: a docs page under docsPath,
+  // or a blog post page anywhere on the site (found by its DOM structure).
   useEffect(() => {
-    const isDocsPage =
-      docsPath === '/' ||
-      pathname.startsWith(docsPath) ||
-      pathname === docsPath.slice(0, -1);
+    const docsPage = isDocsPage(pathname, docsPath);
+    if (!docsPage && !blog) return;
 
-    if (!isDocsPage) return;
+    const findHeader = () => findInjectionHeader(document, { docsPage, blog });
 
     const cleanup = () => {
       if (dropdownRootRef.current) {
@@ -71,7 +71,7 @@ export default function Root({ children }) {
     };
 
     const injectDropdown = () => {
-      const articleHeader = document.querySelector('article .markdown header');
+      const articleHeader = findHeader();
       if (!articleHeader) return false;
 
       // Check if already injected in this header
@@ -103,7 +103,7 @@ export default function Root({ children }) {
     // this effect runs. The observer catches the real content swap and
     // re-injects if the dropdown was lost with the stale DOM.
     const observer = new MutationObserver(() => {
-      const header = document.querySelector('article .markdown header');
+      const header = findHeader();
       if (header && !header.querySelector('.markdown-actions-container')) {
         injectDropdown();
       }
@@ -115,7 +115,7 @@ export default function Root({ children }) {
       observer.disconnect();
       cleanup();
     };
-  }, [pathname, docsPath, aiProviders, aiPrompt]);
+  }, [pathname, docsPath, blog, aiProviders, aiPrompt]);
 
   return <>{children}</>;
 }

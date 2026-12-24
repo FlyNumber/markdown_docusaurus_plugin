@@ -3,13 +3,13 @@
 [![npm version](https://img.shields.io/npm/v/docusaurus-markdown-source-plugin.svg)](https://www.npmjs.com/package/docusaurus-markdown-source-plugin)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 
-A Docusaurus plugin that publishes a clean markdown copy of every docs page next to the HTML (`/docs/intro` → `/docs/intro.md`) and adds an **Open Markdown** dropdown to each page with:
+A Docusaurus plugin that publishes a clean markdown copy of every docs page and blog post next to the HTML (`/docs/intro` → `/docs/intro.md`, `/blog/hello` → `/blog/hello.md`) and adds an **Open Markdown** dropdown to each page with:
 
 - View as Markdown
 - Copy Page as Markdown
 - Open in ChatGPT, Claude, Gemini, Perplexity and Grok, each with a prompt that points the assistant at the page
 
-The markdown is generated at build time from your source files, with front matter, MDX imports, React components and `<Tabs>`/`<details>` blocks turned into plain markdown that an LLM can read as-is. No runtime dependencies beyond `fs-extra`, no swizzling, zero configuration.
+The markdown is generated at build time from your source files, with front matter, MDX imports, React components and `<Tabs>`/`<details>` blocks turned into plain markdown that an LLM can read as-is. No runtime dependencies beyond `fs-extra`, no swizzling, zero configuration: docs and blog are both picked up from the routes Docusaurus builds.
 
 See it running at [flynumber.com/docs](https://www.flynumber.com/docs/).
 
@@ -29,7 +29,7 @@ module.exports = {
 };
 ```
 
-Then build. The dropdown appears on every doc page under `/docs/`, and the `.md` files are written into the build output next to the HTML.
+Then build. The dropdown appears on every doc page under `/docs/` and on every blog post, and the `.md` files are written into the build output next to the HTML.
 
 ### Dropdown layout CSS (recommended)
 
@@ -83,6 +83,14 @@ article .markdown header h1 {
 }
 ```
 
+On a blog post the dropdown is added to the post's own header (`article > header`), after the title, date and authors. Without extra CSS it sits on its own line below them; one rule is enough to space it:
+
+```css
+article > header .markdown-actions-container {
+  margin: 0.5rem 0 1rem;
+}
+```
+
 ## What readers get
 
 **View as Markdown** opens the generated `.md` in a new tab:
@@ -95,10 +103,10 @@ article .markdown header h1 {
 
 ## How it works
 
-- **Build time.** `postBuild` walks the Docusaurus route tree and, for every route with a markdown source, writes a cleaned `.md` into the build directory and copies the doc's `img/` folders. Custom `routeBasePath`, versioned docs and i18n are handled through the route metadata, not by scanning the filesystem. Routes ending in `/` become `index.md`.
-- **Runtime.** The plugin's `Root` wrapper injects the dropdown into `article .markdown header` on pages under `docsPath`. The dropdown builds its links from the current URL, so no page data is needed.
+- **Build time.** `postBuild` walks the Docusaurus route tree and, for every route with a markdown source, writes a cleaned `.md` into the build directory and copies the doc's `img/` folders. Custom `routeBasePath`, versioned docs and i18n are handled through the route metadata, not by scanning the filesystem. Routes ending in `/` become `index.md`. Routes that belong to the blog plugin are blog posts and get the [blog rules](#blog-posts).
+- **Runtime.** The plugin's `Root` wrapper injects the dropdown into `article .markdown header` on pages under `docsPath`, and into the post header on blog post pages. The dropdown builds its links from the current URL, so no page data is needed.
 - **Assistant links.** Each row opens the assistant's new-chat URL with the prompt `Read from {url} so I can ask questions about it.` ChatGPT and Claude receive the `.md`; Gemini, Perplexity and Grok receive the HTML page URL. See [Options](#options) for why.
-- **Discoverability.** Every page that has a twin gets `<link rel="alternate" type="text/markdown" href="…">` in its built HTML, the convention Mintlify, Anthropic, Bun and Cloudflare docs use, and the build root gets an `llms.txt` listing every twin with its title (`/docs/llms.txt` on a `/docs/` site). Together with the per-bot header below, AI search crawlers can find and index the markdown while Google and Bing keep ignoring it.
+- **Discoverability.** Every page that has a twin gets `<link rel="alternate" type="text/markdown" href="…">` in its built HTML, the convention Mintlify, Anthropic, Bun and Cloudflare docs use, and the build root gets an `llms.txt` listing every twin with its title (`/docs/llms.txt` on a `/docs/` site), docs under `## Docs` and blog posts under `## Blog`. Together with the per-bot header below, AI search crawlers can find and index the markdown while Google and Bing keep ignoring it.
 
 ## Options
 
@@ -107,6 +115,7 @@ module.exports = {
   plugins: [
     ['docusaurus-markdown-source-plugin', {
       docsPath: '/docs/',
+      blog: true,
       aiProviders: ['chatgpt', 'claude', 'gemini', 'perplexity', 'grok'],
       aiPrompt: 'Read from {url} so I can ask questions about it.',
       llmsTxt: true,
@@ -117,7 +126,8 @@ module.exports = {
 
 | Option | Default | What it does |
 |--------|---------|--------------|
-| `docsPath` | `'/docs/'` | URL prefix of the pages that get the dropdown. Use `'/'` for a docs-only site (`routeBasePath: '/'`). |
+| `docsPath` | `'/docs/'` | URL prefix of the docs pages that get the dropdown. Use `'/'` for a docs-only site (`routeBasePath: '/'`). Blog posts do not depend on it. |
+| `blog` | `true` | Blog posts get a markdown twin and the dropdown. `false` leaves the blog out completely: no twins, no dropdown, no `llms.txt` entries. |
 | `aiProviders` | all five, in this order | Which assistant rows to show, in menu order. `[]` or `false` hides the rows. Accepts built-in ids and custom entries (below). |
 | `aiPrompt` | `'Read from {url} so I can ask questions about it.'` | The prompt the assistant receives. Must contain `{url}`. |
 | `llmsTxt` | `true` | Write `llms.txt` at the build root listing every twin. Set `false` if another plugin already generates one. |
@@ -149,6 +159,21 @@ aiProviders: [
 ```
 
 A custom entry has a `label`, a `url` template containing `{prompt}` (the URL-encoded prompt is substituted in), and optionally `context: 'markdown'` to hand it the `.md` URL instead of the HTML page. Custom entries get a generic icon.
+
+## Blog posts
+
+Nothing to configure. A route is a blog post when it belongs to `@docusaurus/plugin-content-blog`, whatever the blog's `routeBasePath` is (`/blog/`, `/news/`, or `/` on a blog-only site) and whichever `baseUrl` the site uses; several blog instances work too. List, tag, author and archive pages have no markdown source and are left alone.
+
+What a post gets on top of the docs handling:
+
+- **A title.** The front matter `title` becomes the `# H1` of the twin, as the theme does on the page, unless the post already starts with its own heading.
+- **Both URL forms.** A post is written as `/blog/post.md` and `/blog/post/index.md`, because posts get linked with and without the trailing slash and many hosts answer both. The `<link rel="alternate">` tag and `llms.txt` list the one that matches the site's `trailingSlash` setting.
+- **Images.** `![alt](./images/a.png)`, `![alt](images/a.png)` and the same with `img/` become absolute URLs, and the `images/` and `img/` folders next to the post are copied once to the matching place under the blog's URL: `blog/images/a.png` is served at `/blog/images/a.png`, `blog/2024/launch/img/a.png` at `/blog/2024/launch/img/a.png`. `<img src={require('./images/a.png').default} alt="…" />` becomes a markdown image first.
+- **Admonitions.** `:::note Title` and `:::note[Title]` blocks become a bold label with the body as a blockquote (`**Note: Title**` / `> …`), nested ones included.
+- **Tweet embeds.** `<TwitterTweetEmbed tweetId="…" />` (react-twitter-embed) becomes `[Twitter Post](https://twitter.com/i/status/…)`.
+- **Layout-only markup.** `<!-- truncate -->` is removed, `<div align="center">` and `<p align="center">` wrappers are dropped around their content, a caption line `<em>text</em>` becomes `*text*`, and `youtube-nocookie.com` embeds become video links like `youtube.com` ones.
+
+Docs pages are not touched by any of these rules: their twins are byte-for-byte what 2.4.0 wrote.
 
 ## Serving the .md files
 
@@ -258,19 +283,27 @@ Check with `curl -I https://yourdomain.com/docs/intro.md` after deploying; purge
 
 ## Limits
 
-- **Docs pages only.** The dropdown is injected into the docs article header. Blog posts render their header outside the markdown container, so they are not supported yet. Category and index pages have no markdown source, so they get no dropdown either.
+- **Docs pages and blog posts.** The dropdown is injected into the docs article header and into the header of a blog post page. Category and index pages, blog lists, tag and archive pages have no markdown source, so they get no dropdown. Standalone pages (`src/pages/*.md`) get a twin but no dropdown.
+- **Blog post pages are recognised by their markup** (`article > header` with an `<h1>`, which is what the classic theme renders). A swizzled blog post layout that changes this structure needs the same structure for the dropdown to appear; the twins are written either way.
+- **Blog images outside `images/` and `img/`** (for example a file sitting next to `index.md`) keep their relative path in the twin and are not copied.
 - **One instance.** The plugin reads its own global data by the default plugin id; a second instance with a custom `id` is rejected at config time.
 - **Markdown cleaning is regex-based.** Fenced code blocks are protected, but deeply nested same-name components are a known limitation.
 
 ## Troubleshooting
 
-**Dropdown missing.** Confirm the plugin is in `plugins`, rebuild, and check that the page is under `docsPath`. In DevTools, `document.querySelector('article .markdown header')` must return an element; a theme that changes that structure needs a different injection point. If you ever copied the plugin's `Root` into `src/theme`, delete the copy: it shadows the plugin's and fails to build on its internal imports. To add your own `Root` logic, wrap `@theme-original/Root` instead.
+**Dropdown missing.** Confirm the plugin is in `plugins`, rebuild, and check that the page is under `docsPath`. In DevTools, `document.querySelector('article .markdown header')` must return an element on a docs page, and `document.querySelector('article > header h1')` on a blog post; a theme that changes that structure needs a different injection point. If you ever copied the plugin's `Root` into `src/theme`, delete the copy: it shadows the plugin's and fails to build on its internal imports. To add your own `Root` logic, wrap `@theme-original/Root` instead.
 
-**`.md` URLs return 404.** Look for `[markdown-source-plugin] Found N markdown routes` in the build log. Zero routes means the docs plugin is not providing `sourceFilePath` metadata; no line at all means the plugin did not run.
+**`.md` URLs return 404.** Look for `[markdown-source-plugin] Found N markdown routes` in the build log. Zero routes means the docs plugin is not providing `sourceFilePath` metadata (Docusaurus 3.2 and later do, for docs and blog); no line at all means the plugin did not run.
 
 **Copy does nothing.** The Clipboard API needs HTTPS or `localhost`.
 
 **Assistant rows open but the assistant cannot read the page.** The link uses the live origin, so on `localhost` the assistant receives a URL it cannot fetch. Deploy to a public URL to test end to end.
+
+## Upgrading to 2.5
+
+A docs-only site needs no change and gets the same output as 2.4.0. A site with a blog gets the dropdown on its posts and blog-aware twins without configuration; set `blog: false` to keep the blog out. If you had copied a `Root` or a build script to cover blog posts yourself, remove them: a second injector would add a second dropdown.
+
+2.4.0 already wrote a twin for each blog post as a side effect of reading route metadata, cleaned with the docs rules. Those files stay at the same URLs; their content now follows the [blog rules](#blog-posts), each post gains the second URL form, and blog images move from one copy per route folder to one copy under the blog's URL.
 
 ## Upgrading from 2.2.x
 

@@ -1,11 +1,12 @@
 const fs = require('fs-extra');
 const path = require('path');
-const { getMarkdownUrl, getHtmlOutputPath } = require('./lib/markdown-path');
+const { getMarkdownUrl, getHtmlOutputPath, getOtherSlashForm } = require('./lib/markdown-path');
 const { cleanMarkdownForDisplay } = require('./lib/clean-markdown');
 const { recordImgMapping } = require('./lib/img-mapping');
 const { normalizeAiOptions } = require('./lib/ai-providers');
 const { insertAlternateLink } = require('./lib/html-head');
-const { extractTitle, renderLlmsTxt } = require('./lib/llms-txt');
+const { extractTitle, extractFrontMatterTitle, renderLlmsTxt } = require('./lib/llms-txt');
+const { BLOG_PLUGIN_NAME, isBlogRoute, getBlogPostAssets } = require('./lib/blog-routes');
 
 /**
  * Docusaurus plugin to copy raw markdown files to build output
@@ -53,11 +54,22 @@ module.exports = function markdownSourcePlugin(context, options = {}) {
       // theme/Root.js through usePluginData('markdown-source-plugin').
       actions.setGlobalData({
         docsPath: normalizeDocsPath(options.docsPath),
+        blog: options.blog !== false,
         ...normalizeAiOptions(options),
       });
     },
 
-    async postBuild({ outDir, routes, baseUrl, siteConfig, i18n }) {
+    // Runs after every plugin has loaded its content; what is set here is
+    // merged over the data above. The theme only needs to look for blog post
+    // headers when the site has a blog, so a docs-only site keeps the exact
+    // runtime behaviour it had before blog support.
+    async allContentLoaded({ allContent, actions }) {
+      actions.setGlobalData({
+        blog: options.blog !== false && Boolean(allContent?.[BLOG_PLUGIN_NAME]),
+      });
+    },
+
+    async postBuild({ outDir, routes, baseUrl, siteConfig, i18n, plugins, localizationDir }) {
       console.log('[markdown-source-plugin] Processing markdown source files...');
 
       const config = siteConfig || context.siteConfig || {};
@@ -66,19 +78,28 @@ module.exports = function markdownSourcePlugin(context, options = {}) {
       const localeUrl = locales.localeConfigs?.[locales.currentLocale]?.url;
       const siteUrl = String(localeUrl || config.url || '').replace(/\/$/, '');
 
-      // Flatten nested routes and filter to markdown sources
+      // Flatten nested routes and filter to markdown sources. Blog posts are the
+      // routes owned by the blog plugin; `blog: false` leaves them out entirely.
+      const blogEnabled = options.blog !== false;
       const allRoutes = flattenRoutes(routes);
       const mdRoutes = allRoutes.filter(route => {
         const src = route.metadata?.sourceFilePath;
-        return src && (src.endsWith('.md') || src.endsWith('.mdx'));
+        if (!src || !(src.endsWith('.md') || src.endsWith('.mdx'))) return false;
+        return blogEnabled || !isBlogRoute(route);
       });
+      const blogPostCount = mdRoutes.filter(isBlogRoute).length;
 
       console.log(`[markdown-source-plugin] Found ${mdRoutes.length} markdown routes`);
+      if (blogPostCount > 0) {
+        console.log(`[markdown-source-plugin] ${blogPostCount} of them are blog posts`);
+      }
 
       let copiedCount = 0;
       let linkedCount = 0;
-      const llmsEntries = []; // { title, url } per twin, in route order
+      const llmsEntries = []; // { title, url } per docs/page twin, in route order
+      const blogLlmsEntries = []; // the same for blog posts
       const imgDirsToCopy = new Map(); // sourceImgDir -> Set<destImgDir>
+      const twinUrls = new Set(mdRoutes.map(route => getMarkdownUrl(route.path)));
 
       for (const route of mdRoutes) {
         const sourceRelPath = route.metadata.sourceFilePath;
@@ -96,18 +117,43 @@ module.exports = function markdownSourcePlugin(context, options = {}) {
         const buildRelPath = stripBaseUrl(fetchUrl, baseUrl);
         const destPath = path.join(outDir, buildRelPath);
 
+        const blogAssets = isBlogRoute(route)
+          ? getBlogPostAssets({ route, plugins, siteDir: context.siteDir, baseUrl, localizationDir })
+          : null;
+
         try {
           await fs.ensureDir(path.dirname(destPath));
           const content = await fs.readFile(sourcePath, 'utf8');
-          const cleanedContent = cleanMarkdownForDisplay(content, routeDir);
+          const cleanedContent = blogAssets
+            ? cleanMarkdownForDisplay(content, routeDir, {
+                title: extractFrontMatterTitle(content),
+                assetBase: blogAssets.assetBase,
+                baseUrl,
+              })
+            : cleanMarkdownForDisplay(content, routeDir);
           await fs.writeFile(destPath, cleanedContent, 'utf8');
           copiedCount++;
           console.log(`  ✓ Processed: ${sourceRelPath} → ${buildRelPath}`);
 
+          // A post is linked and shared in both trailing-slash forms, and many
+          // hosts answer both, so its twin is written for the other form as well
+          // (/blog/post/index.md and /blog/post.md). Only the route's own form
+          // is advertised below.
+          if (blogAssets) {
+            const otherForm = getOtherSlashForm(route.path);
+            const otherUrl = otherForm && getMarkdownUrl(otherForm);
+            const insideSite = otherUrl && (baseUrl === '/' || otherUrl.startsWith(baseUrl));
+            if (insideSite && !twinUrls.has(otherUrl)) {
+              const otherDest = path.join(outDir, stripBaseUrl(otherUrl, baseUrl));
+              await fs.ensureDir(path.dirname(otherDest));
+              await fs.writeFile(otherDest, cleanedContent, 'utf8');
+            }
+          }
+
           // Advertise the twin: <link rel="alternate" type="text/markdown"> in the
           // page's built HTML, and an entry for llms.txt.
           const absoluteMdUrl = siteUrl + fetchUrl;
-          llmsEntries.push({ title: extractTitle(content, route.path), url: absoluteMdUrl });
+          (blogAssets ? blogLlmsEntries : llmsEntries).push({ title: extractTitle(content, route.path), url: absoluteMdUrl });
           const htmlRelPath = stripBaseUrl(getHtmlOutputPath(route.path, config.trailingSlash), baseUrl);
           const htmlPath = path.join(outDir, htmlRelPath);
           if (await fs.pathExists(htmlPath)) {
@@ -120,6 +166,15 @@ module.exports = function markdownSourcePlugin(context, options = {}) {
           }
         } catch (error) {
           console.error(`  ✗ Failed to process ${sourceRelPath}:`, error.message);
+        }
+
+        // A blog post's images/ and img/ folders are published once per blog
+        // folder, at the URL the cleaned markdown points to.
+        if (blogAssets) {
+          for (const { source, urlPath } of blogAssets.imageDirs) {
+            recordImgMapping(imgDirsToCopy, source, path.join(outDir, stripBaseUrl(urlPath, baseUrl)));
+          }
+          continue;
         }
 
         // Track img directories near this source file for copying. A single source
@@ -138,10 +193,15 @@ module.exports = function markdownSourcePlugin(context, options = {}) {
         const llmsPath = path.join(outDir, 'llms.txt');
         await fs.writeFile(
           llmsPath,
-          renderLlmsTxt({ title: config.title || 'Documentation', tagline: config.tagline, entries: llmsEntries }),
+          renderLlmsTxt({
+            title: config.title || 'Documentation',
+            tagline: config.tagline,
+            entries: llmsEntries,
+            blogEntries: blogLlmsEntries,
+          }),
           'utf8'
         );
-        console.log(`[markdown-source-plugin] Wrote llms.txt with ${llmsEntries.length} entries`);
+        console.log(`[markdown-source-plugin] Wrote llms.txt with ${llmsEntries.length + blogLlmsEntries.length} entries`);
       }
 
       // Copy image directories. Each source dir may have multiple destinations.
@@ -181,6 +241,9 @@ function validateOptions({ options = {} }) {
   normalizeAiOptions(options);
   if (options.llmsTxt !== undefined && typeof options.llmsTxt !== 'boolean') {
     throw new Error(`[markdown-source-plugin] llmsTxt must be true or false, got ${JSON.stringify(options.llmsTxt)}.`);
+  }
+  if (options.blog !== undefined && typeof options.blog !== 'boolean') {
+    throw new Error(`[markdown-source-plugin] blog must be true or false, got ${JSON.stringify(options.blog)}.`);
   }
   return { ...options, id };
 }

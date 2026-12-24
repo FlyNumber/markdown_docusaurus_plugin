@@ -1,6 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { getMarkdownUrl, getHtmlOutputPath } = require('../lib/markdown-path');
+const { getMarkdownUrl, getHtmlOutputPath, getOtherSlashForm } = require('../lib/markdown-path');
 
 test('getHtmlOutputPath: trailing-slash routes map to <route>index.html', () => {
   assert.equal(getHtmlOutputPath('/docs/', undefined), '/docs/index.html');
@@ -31,4 +31,15 @@ test('trailing-slash routes resolve to index.md (avoids intro.md collision)', ()
   assert.equal(getMarkdownUrl('/docs/'), '/docs/index.md');
   assert.equal(getMarkdownUrl('/docs/guides/'), '/docs/guides/index.md');
   assert.equal(getMarkdownUrl('/'), '/index.md');
+});
+
+test('getOtherSlashForm: the same page in the other trailing-slash form', () => {
+  assert.equal(getOtherSlashForm('/blog/post/'), '/blog/post');
+  assert.equal(getOtherSlashForm('/blog/post'), '/blog/post/');
+  assert.equal(getOtherSlashForm('/blog/2024/01/post/'), '/blog/2024/01/post');
+});
+
+test('getOtherSlashForm: none for the root path or an explicit .html route', () => {
+  assert.equal(getOtherSlashForm('/'), null);
+  assert.equal(getOtherSlashForm('/blog/post.html'), null);
 });
