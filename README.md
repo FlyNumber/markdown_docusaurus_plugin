@@ -166,12 +166,12 @@ Nothing to configure. A route is a blog post when it belongs to `@docusaurus/plu
 
 What a post gets on top of the docs handling:
 
-- **A title.** The front matter `title` becomes the `# H1` of the twin, as the theme does on the page, unless the post already starts with its own heading.
-- **Both URL forms.** A post is written as `/blog/post.md` and `/blog/post/index.md`, because posts get linked with and without the trailing slash and many hosts answer both. The `<link rel="alternate">` tag and `llms.txt` list the one that matches the site's `trailingSlash` setting.
-- **Images.** `![alt](./images/a.png)`, `![alt](images/a.png)` and the same with `img/` become absolute URLs, and the `images/` and `img/` folders next to the post are copied once to the matching place under the blog's URL: `blog/images/a.png` is served at `/blog/images/a.png`, `blog/2024/launch/img/a.png` at `/blog/2024/launch/img/a.png`. `<img src={require('./images/a.png').default} alt="…" />` becomes a markdown image first.
+- **A title.** The post's title, as Docusaurus parsed it, becomes the `# H1` of the twin, as the theme does on the page, unless the post already starts with its own heading.
+- **Both URL forms.** A post is written as `/blog/post.md` and `/blog/post/index.md`, because posts get linked with and without the trailing slash and many hosts answer both. The `<link rel="alternate">` tag and `llms.txt` list the one that matches the site's `trailingSlash` setting. The second copy is skipped when a file already sits at that path.
+- **Images.** `![alt](./images/a.png)`, `![alt](images/a.png)` and the same with `img/` become absolute URLs, and the `images/` and `img/` folders next to the post are copied once to the matching place under the blog's URL: `blog/images/a.png` is served at `/blog/images/a.png`, `blog/2024/launch/img/a.png` at `/blog/2024/launch/img/a.png`. The copy never replaces a file the build already holds and leaves out `.md`/`.mdx` files. `<img src={require('./images/a.png').default} alt="…" />` becomes a markdown image first.
 - **Admonitions.** `:::note Title` and `:::note[Title]` blocks become a bold label with the body as a blockquote (`**Note: Title**` / `> …`), nested ones included.
 - **Tweet embeds.** `<TwitterTweetEmbed tweetId="…" />` (react-twitter-embed) becomes `[Twitter Post](https://twitter.com/i/status/…)`.
-- **Layout-only markup.** `<!-- truncate -->` is removed, `<div align="center">` and `<p align="center">` wrappers are dropped around their content, a caption line `<em>text</em>` becomes `*text*`, and `youtube-nocookie.com` embeds become video links like `youtube.com` ones.
+- **Layout-only markup.** A `<!-- truncate -->` (or `{/* truncate */}`) line is removed, `<div align="center">` and `<p align="center">` wrappers are dropped around their content, a caption line `<em>text</em>` becomes `*text*`, and `youtube-nocookie.com` embeds become video links like `youtube.com` ones.
 
 Docs pages are not touched by any of these rules: their twins are byte-for-byte what 2.4.0 wrote.
 
@@ -284,14 +284,14 @@ Check with `curl -I https://yourdomain.com/docs/intro.md` after deploying; purge
 ## Limits
 
 - **Docs pages and blog posts.** The dropdown is injected into the docs article header and into the header of a blog post page. Category and index pages, blog lists, tag and archive pages have no markdown source, so they get no dropdown. Standalone pages (`src/pages/*.md`) get a twin but no dropdown.
-- **Blog post pages are recognised by their markup** (`article > header` with an `<h1>`, which is what the classic theme renders). A swizzled blog post layout that changes this structure needs the same structure for the dropdown to appear; the twins are written either way.
+- **Blog post pages are recognised by their markup**: an `<h1>` in `article > header`, with the post body in `#__blog-post-container` beside it, which is what the classic theme renders. A swizzled blog post layout that changes this structure needs the same structure for the dropdown to appear; the twins are written either way.
 - **Blog images outside `images/` and `img/`** (for example a file sitting next to `index.md`) keep their relative path in the twin and are not copied.
 - **One instance.** The plugin reads its own global data by the default plugin id; a second instance with a custom `id` is rejected at config time.
 - **Markdown cleaning is regex-based.** Fenced code blocks are protected, but deeply nested same-name components are a known limitation.
 
 ## Troubleshooting
 
-**Dropdown missing.** Confirm the plugin is in `plugins`, rebuild, and check that the page is under `docsPath`. In DevTools, `document.querySelector('article .markdown header')` must return an element on a docs page, and `document.querySelector('article > header h1')` on a blog post; a theme that changes that structure needs a different injection point. If you ever copied the plugin's `Root` into `src/theme`, delete the copy: it shadows the plugin's and fails to build on its internal imports. To add your own `Root` logic, wrap `@theme-original/Root` instead.
+**Dropdown missing.** Confirm the plugin is in `plugins`, rebuild, and check that the page is under `docsPath`. In DevTools, `document.querySelector('article .markdown header')` must return an element on a docs page, and both `document.querySelector('article > header h1')` and `document.querySelector('article > #__blog-post-container')` on a blog post; a theme that changes that structure needs a different injection point. If you ever copied the plugin's `Root` into `src/theme`, delete the copy: it shadows the plugin's and fails to build on its internal imports. To add your own `Root` logic, wrap `@theme-original/Root` instead.
 
 **`.md` URLs return 404.** Look for `[markdown-source-plugin] Found N markdown routes` in the build log. Zero routes means the docs plugin is not providing `sourceFilePath` metadata (Docusaurus 3.2 and later do, for docs and blog); no line at all means the plugin did not run.
 

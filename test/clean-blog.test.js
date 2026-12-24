@@ -26,16 +26,40 @@ test('blog: a post that opens with its own H1 does not get a second one', () => 
   assert.equal(out, '# Written Heading\n\nBody.\n');
 });
 
+test('blog: an indented "#" heading and a Setext heading count as the post\'s own H1', () => {
+  assert.equal(cleanPost('---\ntitle: Post Title\n---\n  # Own\n\nBody.\n'), '  # Own\n\nBody.\n');
+  assert.equal(cleanPost('---\ntitle: Post Title\n---\nOwn\n===\n\nBody.\n'), 'Own\n===\n\nBody.\n');
+  // "##" and a "---" rule under a line are not an H1
+  assert.equal(cleanPost('---\ntitle: Post Title\n---\n## Section\n'), '# Post Title\n\n## Section\n');
+  assert.equal(cleanPost('---\ntitle: Post Title\n---\nIntro\n---\n'), '# Post Title\n\nIntro\n---\n');
+});
+
+test('blog: a byte order mark does not keep the front matter in the twin', () => {
+  assert.equal(cleanPost('\ufeff---\ntitle: Post Title\n---\n\nBody.\n'), '# Post Title\n\nBody.\n');
+});
+
 test('blog: no title, no heading added; a "# comment" opening a code block is not a heading', () => {
   assert.equal(cleanPost('Body only.\n', { ...BLOG, title: '' }), 'Body only.\n');
   const out = cleanPost('```sh\n# comment\n```\n');
   assert.equal(out, '# Post Title\n\n```sh\n# comment\n```\n');
 });
 
+test('blog: a post with Windows line endings gets the same rules and a twin with plain newlines', () => {
+  const post = '---\r\ntitle: Post Title\r\n---\r\n\r\n:::note\r\nA note.\r\n:::\r\n\r\n<p align="center">\r\n  <em>Caption</em>\r\n</p>\r\n';
+  assert.equal(cleanPost(post), '# Post Title\n\n**Note**\n> A note.\n\n*Caption*\n');
+  // docs keep their line endings, as before
+  assert.equal(cleanMarkdownForDisplay('Line one.\r\nLine two.\r\n', '/docs/'), 'Line one.\r\nLine two.\r\n');
+});
+
 // --- truncate markers ---
 
-test('removeTruncateMarkers: HTML and MDX comment forms', () => {
-  assert.equal(removeTruncateMarkers('a\n<!-- truncate -->\nb\n{/* truncate */}\nc<!--truncate-->'), 'a\n\nb\n\nc');
+test('removeTruncateMarkers: HTML and MDX comment forms, alone on their line', () => {
+  assert.equal(removeTruncateMarkers('a\n<!-- truncate -->\nb\n  {/* truncate */}  \nc\n<!--truncate-->'), 'a\n\nb\n\nc\n');
+});
+
+test('removeTruncateMarkers: a marker written inside a sentence is text and stays', () => {
+  const input = 'Use `<!-- truncate -->` or `{/* truncate */}` to cut the preview.';
+  assert.equal(removeTruncateMarkers(input), input);
 });
 
 // --- JSX images ---
@@ -56,6 +80,13 @@ test('convertJsxImages: an alt containing ">" and a style object do not cut the 
   assert.equal(
     convertJsxImages(`<img style={{maxWidth: '100%'}} alt="a > b" src={require('./images/d.png').default} />`),
     '![a > b](./images/d.png)'
+  );
+});
+
+test('convertJsxImages: a space in the file name is encoded so the markdown image still parses', () => {
+  assert.equal(
+    convertJsxImages(`<img alt="A" src={require('./images/a b.png').default} />`),
+    '![A](./images/a%20b.png)'
   );
 });
 
@@ -116,6 +147,13 @@ test('unwrapCenteredBlocks: keeps the content of <div|p align="center">, drops i
   );
 });
 
+test('unwrapCenteredBlocks: only the shared indentation is removed, so a nested list keeps its shape', () => {
+  assert.equal(
+    unwrapCenteredBlocks('<div align="center">\n\n  - Parent\n    - Child\n\n</div>'),
+    '- Parent\n  - Child'
+  );
+});
+
 test('unwrapCenteredBlocks: other divs and paragraphs are not touched', () => {
   const input = '<div class="note">\n  kept\n</div>\n<p>plain</p>';
   assert.equal(unwrapCenteredBlocks(input), input);
@@ -159,12 +197,45 @@ test('convertAdmonitions: a body on the line after a bare opener is content, not
 test('convertAdmonitions: nested blocks (outer has more colons) and indented blocks', () => {
   assert.equal(
     convertAdmonitions('::::tip Outer\nIntro.\n:::note\nInner.\n:::\n::::'),
-    '**Tip: Outer**\n> Intro.\n> **Note**\n> > Inner.'
+    '**Tip: Outer**\n> Intro.\n>\n> **Note**\n> > Inner.'
   );
   assert.equal(
     convertAdmonitions('- item\n\n  :::note\n  Inside a list.\n  :::\n'),
     '- item\n\n  **Note**\n  > Inside a list.\n'
   );
+});
+
+test('convertAdmonitions: text right above or below gets a blank line, so it is not read as part of the block', () => {
+  assert.equal(
+    convertAdmonitions('Before.\n:::note\nInside.\n:::\nAfter.\n'),
+    'Before.\n\n**Note**\n> Inside.\n\nAfter.\n'
+  );
+  // already separated: nothing added
+  assert.equal(
+    convertAdmonitions('Before.\n\n:::note\nInside.\n:::\n\nAfter.\n'),
+    'Before.\n\n**Note**\n> Inside.\n\nAfter.\n'
+  );
+});
+
+test('convertAdmonitions: a title in brackets may hold brackets; attributes glued to the type are not converted', () => {
+  assert.equal(
+    convertAdmonitions(':::tip[Try [the docs](/docs)]\nBody.\n:::'),
+    '**Tip: Try [the docs](/docs)**\n> Body.'
+  );
+  const attrs = ':::note{.wide}\nBody.\n:::';
+  assert.equal(convertAdmonitions(attrs), attrs);
+});
+
+test('convertAdmonitions: a long run of spaces after the type is handled in linear time', () => {
+  const started = Date.now();
+  const out = convertAdmonitions(':::note' + ' '.repeat(20000) + '\r\nBody.\n:::\n');
+  assert.ok(Date.now() - started < 200, `took ${Date.now() - started} ms`);
+  assert.ok(out.endsWith('Body.\n:::\n'), 'a line ending in a stray carriage return is not an opener');
+});
+
+test('blog: nested and indented admonitions keep a code block quoted on every line', () => {
+  const out = cleanPost('::::tip\n  :::note\n  ~~~js\n  x\n  ~~~\n  :::\n::::\n', { ...BLOG, title: '' });
+  assert.equal(out, '**Tip**\n>   **Note**\n>   >   ~~~js\n>   >   x\n>   >   ~~~\n');
 });
 
 test('convertAdmonitions: an opener with no closing line is left as written', () => {
@@ -194,6 +265,8 @@ test('rewriteBlogImagePaths: ./images/, images/ and img/ become absolute under t
     rewriteBlogImagePaths('![A](./images/a.png) ![B](images/sub/b.png) ![C](./img/c.png)', '/blog/'),
     '![A](/blog/images/a.png) ![B](/blog/images/sub/b.png) ![C](/blog/img/c.png)'
   );
+  assert.equal(rewriteBlogImagePaths('![Step [1]](./img/step.png)', '/blog/'), '![Step [1]](/blog/img/step.png)');
+  assert.equal(convertEmphasisTags('<em>![Step [1]](./img/step.png)</em>'), '![Step [1]](./img/step.png)');
   const untouched = '![D](https://ex.test/images/d.png) ![E](/static/e.png) ![F](./other/f.png)';
   assert.equal(rewriteBlogImagePaths(untouched, '/blog/'), untouched);
 });
