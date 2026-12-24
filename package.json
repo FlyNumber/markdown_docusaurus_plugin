@@ -36,6 +36,9 @@
   "dependencies": {
     "fs-extra": "^11.0.0"
   },
+  "devDependencies": {
+    "mdast-util-from-markdown": "^2.0.2"
+  },
   "engines": {
     "node": ">=18.0.0"
   },
