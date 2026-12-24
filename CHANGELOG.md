@@ -5,6 +5,24 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.5.0] - 2026-12-24
+
+### Added
+- **Blog posts are supported.** A route that belongs to `@docusaurus/plugin-content-blog` is a blog post: it gets a markdown twin cleaned with blog rules, the Open Markdown dropdown on its page, the `<link rel="alternate" type="text/markdown">` tag and an `llms.txt` entry. No configuration: the blog's URL prefix (`routeBasePath`, any `baseUrl`), its content folder, extra blog instances and translated posts are read from what Docusaurus passes to `postBuild`.
+- **Dropdown on blog post pages.** `Root` injects it into the post header, found by structure (`article > header` holding an `<h1>`, with the post body in a `.markdown` container beside it) instead of the `<html>` page class, which lags behind the article swap on client-side navigation. Blog list, tag, author and archive pages and standalone markdown pages are not matched.
+- **Blog cleaning rules**: the front matter `title` becomes the `# H1` (unless the post opens with its own heading); `<!-- truncate -->` and `{/* truncate */}` are removed; `:::type Title` and `:::type[Title]` admonitions, nested ones included, become a bold label and a blockquote; `<TwitterTweetEmbed tweetId="…" />` becomes a link to the tweet; `<img src={require('…').default} alt="…" />` becomes a markdown image; `<div align="center">` / `<p align="center">` wrappers are dropped around their content and a caption line `<em>text</em>` becomes `*text*`; `youtube-nocookie.com` embeds become video links.
+- **Blog images.** `![alt](./images/a.png)`, `![alt](images/a.png)` and the `img/` forms are rewritten to absolute URLs, and the `images/` and `img/` folders next to a post are copied once to the matching place under the blog's URL (`blog/images/` → `/blog/images/`), not once per route.
+- **Both trailing-slash forms for a post.** Each post is written as `<post>.md` and `<post>/index.md`, so the dropdown and the assistant links work whichever form the page was opened in (the failure described in #13). Only the form that matches the site's routes is advertised in the alternate link and `llms.txt`.
+- **`llms.txt` sections.** Blog posts are listed under `## Blog`, after `## Docs`. A blog-only site has no empty `## Docs` section.
+- New `blog` option (default `true`). `blog: false` leaves the blog out completely: no twins, no dropdown, no `llms.txt` entries.
+
+### Changed
+- Sites with a blog: 2.4.0 already wrote a twin per blog post as a side effect of reading route metadata, cleaned with the docs rules and without a dropdown. Those twins stay at the same URLs; their content now follows the blog rules, and a blog `img/` folder is published once under the blog's URL instead of once per route folder.
+- A fenced code block inside a block that a rule turns into a blockquote keeps the `> ` prefix on every line.
+
+### Unchanged
+- Docs-only sites need no option and get the same files as 2.4.0, byte for byte: every blog rule runs only for routes owned by the blog plugin. Docs pages still get one twin per route, so #13 stays open for docs.
+
 ## [2.4.0] - 2026-10-27
 
 ### Added
@@ -209,6 +227,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Compatible with Docusaurus v3.x
 - Uses React 18's createRoot API for component injection
 
+[2.5.0]: https://github.com/FlyNumber/markdown_docusaurus_plugin/releases/tag/v2.5.0
 [2.4.0]: https://github.com/FlyNumber/markdown_docusaurus_plugin/releases/tag/v2.4.0
 [2.3.2]: https://github.com/FlyNumber/markdown_docusaurus_plugin/releases/tag/v2.3.2
 [2.3.1]: https://github.com/FlyNumber/markdown_docusaurus_plugin/releases/tag/v2.3.1

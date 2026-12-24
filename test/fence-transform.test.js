@@ -63,3 +63,20 @@ test('mixed fence markers: backtick opener is not closed by tilde', () => {
   const expected = 'A\n```\n~~~\nstill code\n```\nB';
   assert.equal(transformOutsideCodeFences(input, upper), expected);
 });
+
+test('a fence the transform moved into a blockquote gets the quote prefix on every line', () => {
+  const input = 'intro\n```js\nconst a = 1;\n\nconst b = 2;\n```\noutro';
+  // Quote every line; the fence arrives as one placeholder glued to the line after it.
+  const quote = (s) => s.split(/\n|(?<=\x00FENCE\d+\x00)/).map(line => '> ' + line).join('\n');
+  assert.equal(
+    transformOutsideCodeFences(input, quote),
+    '> intro\n> ```js\n> const a = 1;\n>\n> const b = 2;\n> ```\n\n> outro'
+  );
+});
+
+test('a fence that is not behind a quote prefix is restored untouched', () => {
+  const input = 'text > not a quote\n```\n> looks quoted\n```\n';
+  assert.equal(transformOutsideCodeFences(input, (s) => s), input);
+  const moved = transformOutsideCodeFences('```\na\nb\n```\n', (s) => 'see: ' + s);
+  assert.equal(moved, 'see: ```\na\nb\n```\n');
+});

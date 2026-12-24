@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { extractTitle, renderLlmsTxt } = require('../lib/llms-txt');
+const { extractTitle, extractFrontMatterTitle, renderLlmsTxt } = require('../lib/llms-txt');
 
 test('extractTitle: front matter title, quoted or not', () => {
   assert.equal(extractTitle('---\ntitle: Getting Started\n---\n# Other\n', '/x'), 'Getting Started');
@@ -48,4 +48,29 @@ test('renderLlmsTxt: URLs with parentheses or spaces use angle-bracket destinati
 test('renderLlmsTxt: omits the tagline block when empty and escapes brackets in titles', () => {
   const out = renderLlmsTxt({ title: 'Ex', tagline: '', entries: [{ title: 'A [b]', url: 'https://ex.test/a.md' }] });
   assert.equal(out, '# Ex\n\n## Docs\n\n- [A \\[b\\]](https://ex.test/a.md)\n');
+});
+
+test('extractFrontMatterTitle: the front matter title only, never a heading or a fallback', () => {
+  assert.equal(extractFrontMatterTitle('---\ntitle: "Quoted: Title"\nslug: a/\n---\n# Other\n'), 'Quoted: Title');
+  assert.equal(extractFrontMatterTitle('---\ntitle: >-\n  Folded\n  title\n---\n'), 'Folded title');
+  assert.equal(extractFrontMatterTitle('\ufeff---\ntitle: With BOM\n---\n'), 'With BOM');
+  assert.equal(extractFrontMatterTitle('---\nslug: a/\n---\n# Heading\n'), '');
+  assert.equal(extractFrontMatterTitle('# Heading only\n'), '');
+});
+
+test('renderLlmsTxt: blog posts get their own section after the docs', () => {
+  const out = renderLlmsTxt({
+    title: 'Ex', tagline: 'T',
+    entries: [{ title: 'Intro', url: 'https://ex.test/docs/intro.md' }],
+    blogEntries: [{ title: 'Hello [world]', url: 'https://ex.test/blog/hello.md' }],
+  });
+  assert.equal(out, '# Ex\n\n> T\n\n## Docs\n\n- [Intro](https://ex.test/docs/intro.md)\n\n## Blog\n\n- [Hello \\[world\\]](https://ex.test/blog/hello.md)\n');
+});
+
+test('renderLlmsTxt: a blog-only site has no empty Docs section; no blog posts means the 2.4.0 file', () => {
+  const blogOnly = renderLlmsTxt({ title: 'Ex', tagline: '', entries: [], blogEntries: [{ title: 'Post', url: 'https://ex.test/blog/post/index.md' }] });
+  assert.equal(blogOnly, '# Ex\n\n## Blog\n\n- [Post](https://ex.test/blog/post/index.md)\n');
+  const entries = [{ title: 'Intro', url: 'https://ex.test/docs/intro.md' }];
+  assert.equal(renderLlmsTxt({ title: 'Ex', tagline: '', entries, blogEntries: [] }), renderLlmsTxt({ title: 'Ex', tagline: '', entries }));
+  assert.equal(renderLlmsTxt({ title: 'Ex', tagline: '', entries: [] }), '# Ex\n\n## Docs\n\n');
 });
