@@ -22,7 +22,8 @@ async function loadOracle() {
   };
 }
 
-const show = (text) => JSON.stringify(text);
+// A text as it is shown in a failure message (the generator has lines of a few million characters)
+const show = (text) => (text.length > 300 ? `${JSON.stringify(text.slice(0, 120))}… (${text.length} characters)` : JSON.stringify(text));
 
 test('startsWithH1: the plain cases', () => {
   for (const text of ['# Title\n\nBody.', '   # Title', '#', 'Title\n===\n\nBody.', 'Two line\ntitle\n=\nBody right under it.', '\n\n# After blank lines']) {

@@ -22,6 +22,12 @@ const BLOCKS = {
     '\u00a0', 'Title\n\u00a0',
   ],
   'underline alone': ['===', '=', '---', '***', '___', '- - -', '_ _ _', '***  ', '==', '= = =', '--', '   ===', '    ===', '\t==='],
+  // three or more of one marker, with nothing but spaces and tabs around them, and what falls just short of that
+  'thematic break or look-alike': [
+    '*\t*\t*', '   ***', '    ***', '**', '__', '* *', '*-*', '**_', '*** x', '* * x', '_ _ _ _', ' *  * *\t', '*\u00a0*\u00a0*',
+    // where a list marker cannot answer for the line: tabs between and after underscores, a tab in front, plus signs
+    '_\t_\t_', '___\t', '\t***', '+++',
+  ],
   'fenced code': [
     '```\ncode\n```', '```js\n# not a heading\n===\n```', '~~~text\n===\nDone\n~~~',
     '~~~\n# x\n~~~', '```\nleft open', '````\n```\n````', '   ```\n===\n   ```', '~~~ a~b\n===', '```\n===',
@@ -85,6 +91,9 @@ const CORE = pick([
 ]);
 
 const JOINS = ['\n', '\n\n'];
+// A line of markers long enough to run a regex with a repeated group out of
+// stack (V8 gives up a little past two million repeats)
+const LONG_LINE = 3000000;
 const LEADS = ['', '\n', '  \n\n', '\ufeff', '\ufeff\n'];
 
 // → [{ text, kinds }]
@@ -112,6 +121,15 @@ function generateOpenings() {
       const text = `${a.text}${j}${b.text}\n`.replace(/\n/g, lineEnding);
       openings.push({ text, kinds: [a.kind, b.kind] });
     }
+  }
+  // One very long line: a thematic break at the top and under a paragraph, in
+  // each line-ending form, and the same line with a letter at its end (text).
+  for (const marker of ['*', '_']) {
+    const run = marker.repeat(LONG_LINE);
+    for (const text of [
+      `${run}\n`, `\ufeff${run}\n`, `A\n${run}\n===\n`, `A\r${run}\r===\r`, `A\r\n${run}\r\n===\r\n`,
+      `${run}x\n===\n`, `A\n${run}x\n===\n`,
+    ]) openings.push({ text, kinds: ['long line'] });
   }
   return openings;
 }
