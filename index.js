@@ -165,19 +165,18 @@ module.exports = function markdownSourcePlugin(context, options = {}) {
           copiedCount++;
           console.log(`  ✓ Processed: ${sourceRelPath} → ${buildRelPath}`);
 
-          // A post is linked and shared in both trailing-slash forms, and many
-          // hosts answer both, so its twin is also wanted for the other form
-          // (/blog/post/index.md and /blog/post.md). Only the route's own form
-          // is advertised below; the second one is written after every route
-          // has its own twin (see further down).
-          if (blogAssets) {
-            const otherForm = getOtherSlashForm(route.path);
-            const otherUrl = otherForm && getMarkdownUrl(otherForm);
-            const insideSite = otherUrl && (baseUrl === '/' || otherUrl.startsWith(baseUrl));
-            const otherDest = insideSite ? path.join(outDir, stripBaseUrl(otherUrl, baseUrl)) : null;
-            if (otherDest && isInside(outDir, otherDest)) {
-              secondFormTwins.set(otherDest, [...(secondFormTwins.get(otherDest) || []), cleanedContent]);
-            }
+          // A page can be opened with or without the trailing slash, and many
+          // hosts answer both. Write the twin for the other form as well
+          // (/docs/foo/index.md and /docs/foo.md), so the dropdown and the
+          // assistant links work whichever form is in the address bar.
+          // Only the route's own form is advertised. The second one is written
+          // after every route has its own twin (see further down).
+          const otherForm = getOtherSlashForm(route.path);
+          const otherUrl = otherForm && getMarkdownUrl(otherForm);
+          const insideSite = otherUrl && (baseUrl === '/' || otherUrl.startsWith(baseUrl));
+          const otherDest = insideSite ? path.join(outDir, stripBaseUrl(otherUrl, baseUrl)) : null;
+          if (otherDest && isInside(outDir, otherDest)) {
+            secondFormTwins.set(otherDest, [...(secondFormTwins.get(otherDest) || []), cleanedContent]);
           }
 
           // Advertise the twin: <link rel="alternate" type="text/markdown"> in the

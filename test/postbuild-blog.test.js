@@ -142,16 +142,17 @@ test('blog: the docs page on the same site is written exactly as on a docs-only 
   assert.equal(read(docsOnly, 'docs/intro.md'), doc);
   assert.equal(read(mixed, 'docs/intro/index.html'), read(docsOnly, 'docs/intro/index.html'));
   assert.equal(read(mixed, 'docs/img/pic.png'), 'png');
-  assert.ok(!exists(mixed, 'docs/intro/index.md'), 'docs keep one twin per route');
+  assert.equal(read(mixed, 'docs/intro/index.md'), doc);
+  assert.equal(read(docsOnly, 'docs/intro/index.md'), doc);
   // and the docs-only site has no trace of the blog
   assert.equal(read(docsOnly, 'llms.txt'), '# Ex\n\n## Docs\n\n- [Intro Title](https://ex.test/docs/intro.md)\n');
-  assert.deepEqual(listFiles(docsOnly.outDir).filter(file => file.endsWith('.md')), ['docs/intro.md']);
+  assert.deepEqual(listFiles(docsOnly.outDir).filter(file => file.endsWith('.md')), ['docs/intro.md', 'docs/intro/index.md']);
 });
 
 test('blog: false leaves blog posts out entirely', async () => {
   const site = makeSite({});
   await run(site, { blog: false });
-  assert.deepEqual(listFiles(site.outDir).filter(file => file.endsWith('.md')), ['docs/intro.md']);
+  assert.deepEqual(listFiles(site.outDir).filter(file => file.endsWith('.md')), ['docs/intro.md', 'docs/intro/index.md']);
   assert.ok(!exists(site, 'blog/images'));
   assert.equal(read(site, 'blog/first/index.html'), HTML);
   assert.equal(read(site, 'llms.txt'), '# Ex\n\n## Docs\n\n- [Intro Title](https://ex.test/docs/intro.md)\n');
